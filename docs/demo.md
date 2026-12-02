@@ -4,8 +4,6 @@ Watch the overview for all four features, then use the full recordings below to 
 
 ## Overview — 1 min 29 sec
 
-The overview has English captions and labeled speed changes. The full recordings run at their original speed. All videos are silent.
-
 https://github.com/user-attachments/assets/d4adb20c-dc49-4790-9290-82d855837db8
 
 ## F1 — Relational selection · 1 min 1 sec
