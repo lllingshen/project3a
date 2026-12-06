@@ -1,0 +1,41 @@
+{
+  "date_utc": "2026-12-06T19:31:48.764303+00:00",
+  "implementation_source_commit": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+  "publication_parent_commit": "9664f91f7faf45df38bc7d2ee83312b1d8646413",
+  "source_scope": [
+    "src",
+    "tests",
+    "scripts"
+  ],
+  "source_equality_check": "git diff --cached --exit-code c8002e4 -- src tests scripts",
+  "source_equality_returncode": 0,
+  "build": {
+    "packages": 9,
+    "result": "PASS",
+    "full_local_log_sha256": "f1e718c0ce97cf521f372e36b266272ceb468d6ba93e27e0cd7fd7d67863d135"
+  },
+  "pytest": {
+    "passed": 1951,
+    "skipped": 7,
+    "seconds": 10.09,
+    "command": "python3 -m pytest -q src/tb3_locateanything/test src/tb3_query/test src/tb3_coordinator/test tests",
+    "live_relay_smoke_enabled": false
+  },
+  "ctest": {
+    "passed": 11,
+    "functional": 9,
+    "static_checks": 2,
+    "seconds": 0.97,
+    "command": "ctest --test-dir <isolated-build>/tb3_frontier_exploration --output-on-failure -E '(lint|flake|copyright|cpplint|uncrustify)'",
+    "ros_domain_id": 231
+  },
+  "fresh_validation_scope": "Build and automated regression only. No Gazebo end-to-end run was performed by this validation job.",
+  "files": {
+    "final_regression_manifest.json": "32db4371c1b95b6e4bcb31e15f9bcae2ddf597bdbd061cc1f819def755ed8772",
+    "final_pytest_c8002e4.log": "e74bd3063c9eade37063bea345d8f23686f696e029d67b33bd5061dfe4e93a5b",
+    "final_ctest_c8002e4.log": "61606ecf46c2c013d35759239842b0766cf5000fd8183192819881f762f77096",
+    "fresh_pytest_20261206.log": "9cca95ac0d76d7f24fdc39bcd7613d1213342b5ebf51d0bb31b4bc4ac6cf4829",
+    "fresh_ctest_20261206.log": "7035aa361f05b21a9411debe35fc7578bb2d2649fc9a8991ceaf1e316addf636",
+    "fresh_build_summary_20261206.txt": "da7081e0ca08a87b4265755fcacc2380f762fe6b77dbb2cfb032845defe2f320"
+  }
+}

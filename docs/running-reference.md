@@ -2,6 +2,7 @@
 
 Start with the [two-terminal workflow](../README.md#run-locateanything).
 Use `scenario:=chairs`, `scenario:=warehouse_objects`, or `scenario:=warehouse_colors`.
+For the four-feature final profile, use [these instructions](four_features/COMMANDS.md).
 
 ## Launch options
 
@@ -27,7 +28,7 @@ The three demo profiles are the recommended entry points.
 |---|---|
 | Add a scene or its catalog classes | [demo launch](../src/tb3_bringup/launch/locateanything_demo.launch.py) and [worlds](../src/tb3_bringup/worlds/) |
 | Perception, memory, and natural-language selection | [LocateAnything package](../src/tb3_locateanything/tb3_locateanything/) |
-| Shared ROS message | [SemanticQueryResult](../src/tb3_interfaces/msg/SemanticQueryResult.msg) |
+| Shared ROS message | [SemanticQueryResult](../src/tb3_query/msg/SemanticQueryResult.msg) |
 | Exploration thresholds | [frontier parameters](../src/tb3_frontier_exploration/config/params.yaml) |
 | Approach pose and object-facing geometry | [navigation adapter](../src/tb3_nav_adapter/tb3_nav_adapter/) |
 | Command lifecycle and exploration control | [coordinator](../src/tb3_coordinator/tb3_coordinator/coordinator_node.py) |

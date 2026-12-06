@@ -35,7 +35,7 @@ def _validated(source, object_id, epoch, odom_frame):
     return [tuple(p) for p in xyz.tolist()]
 
 
-def retained_framing_source(memory, track, epoch, now_ns):
+def retained_framing_source(memory, track, epoch, now_ns, *, allow_confirmed=False):
     """Copy only the newest accepted exact-box cache; never localize or vote.
 
     Missing/bad metadata on this source disables height. Do not cherry-pick
@@ -47,7 +47,7 @@ def retained_framing_source(memory, track, epoch, now_ns):
                    for observation in view.observations
                    if observation['object_id'] == track['object_id']
                    and view.view_id in track['view_ids']]
-        if not choices or track.get('confirmed') or track.get('conflicted'):
+        if not choices or (track.get('confirmed') and not allow_confirmed) or track.get('conflicted'):
             return None
         view, observation = max(choices, key=lambda pair:
             (pair[0].stamp_ns, pair[0].view_id, tuple(pair[1]['box'])))
@@ -74,12 +74,12 @@ def retained_framing_source(memory, track, epoch, now_ns):
         return None
 
 
-def framing_xyz(track, views, epoch, odom_frame):
+def framing_xyz(track, views, epoch, odom_frame, *, allow_confirmed=False):
     """Validate the entire optional source against current serialized Memory."""
     try:
         source = track['framing_source']
         xyz = _validated(source, track['object_id'], epoch, odom_frame)
-        if (track.get('confirmed') or track.get('conflicted')
+        if ((track.get('confirmed') and not allow_confirmed) or track.get('conflicted')
                 or source['view_id'] not in track['view_ids']):
             return []
         view = next(v for v in views if v['view_id'] == source['view_id'])

@@ -120,12 +120,12 @@ class VerticalPreferenceOracle:
         return {'arrival_tolerance_fits':self.full(point)}
 
 
-def test_full_clear_fallback_preferred_over_partial_nominal_without_extra_samples(monkeypatch):
+def test_full_clear_height_ring_or_fallback_preferred_with_bounded_samples(monkeypatch):
     from tb3_locateanything import observation_planner as planner
     monkeypatch.setattr(planner,'_fallback_points',lambda *args:[(-3.,.05)])
     oracle=VerticalPreferenceOracle(lambda point:point[0]<-2.5)
     result=selection(oracle)
-    assert result['pose'][:2]==(-3.,.05) and result['visibility_reason']==planner.CLEAR_VISIBILITY
+    assert result['pose'][0]<-2.5 and result['visibility_reason']==planner.CLEAR_VISIBILITY
     assert len(oracle.calls)<=160
 
 
@@ -163,3 +163,22 @@ def test_optional_prediction_error_retains_original_partial_choice():
     assert result['pose']==selection()['pose']
     assert result['vertical_framing']['available'] is False
     json.dumps(result,allow_nan=False)
+
+
+def test_observation_context_border_rejects_edge_filling_view_without_changing_support():
+    support=[(2.,-.1,.1),(2.,.1,.71)]
+    original=copy.deepcopy(support)
+    legacy=model(yaw_tolerance=.1)
+    evidence=model(yaw_tolerance=.1,image_border_fraction=.10)
+    assert legacy.predict((0.,0.),0.,support)['arrival_tolerance_fits']
+    near=evidence.predict((0.,0.),0.,support)
+    assert not near['arrival_tolerance_fits']
+    far=evidence.predict((-.5,0.),0.,support)
+    assert far['arrival_tolerance_fits'] and far['image_border_pixels']==48.
+    assert support==original and far['measured_map_height_range_m']==[.1,.71]
+    assert legacy.image_border_fraction==.005  # Other callers retain their policy.
+
+
+@pytest.mark.parametrize('fraction',[-.01,.5,float('nan')])
+def test_invalid_context_border_cannot_produce_framing_proof(fraction):
+    with pytest.raises(ValueError):model(image_border_fraction=fraction)

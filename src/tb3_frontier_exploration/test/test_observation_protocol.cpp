@@ -176,8 +176,13 @@ int main()
   require(queue.offer(*request, 11000000000LL, reason) && queue.pending && !queue.active,
     "receipt queues a request without charging an actual dispatch");
   auto refresh = *request; refresh.stamp_ns = 12000000000LL;
-  require(queue.offer(refresh, 12000000000LL, reason) && queue.pending->stamp_ns == refresh.stamp_ns,
-    "heartbeat renews the same immutable proposal while geometric frontiers have priority");
+  require(!queue.offer(refresh, 12000000000LL, reason) && queue.pending->stamp_ns == request->stamp_ns,
+    "heartbeat cannot renew the immutable original pending deadline");
+  refresh=*request;
+  require(queue.offer(refresh,12000000000LL,reason),"identical original request can be republished");
+  auto retire=parse_observation_request(R"({"request_id":"","retire_request_id":"epoch1:request_0","track_id":"candidate_7","reason":"fixed_pending_deadline"})",reason);
+  require(retire && retire->clear() && retire->retire_request_id==request->request_id,
+    "scoped clear preserves exact identity and cancellation cause");
   auto moved = refresh; moved.x += .1;
   require(!queue.offer(moved, 12000000000LL, reason) && queue.pending->x == request->x,
     "same ID cannot silently change destination");

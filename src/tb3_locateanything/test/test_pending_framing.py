@@ -192,7 +192,7 @@ def test_separate_xyz_soft_preference_can_change_pose_without_shrinking_horizont
     monkeypatch.setattr(planner, '_fallback_points', lambda *args: [(-3., .05)])
     oracle = VerticalPreferenceOracle(lambda point: point[0] < -2.5)
     xyz = [(0., 0., .1), (0., 0., .4), (0., 0., 1.2)]
-    assert selection(oracle, xyz)['pose'][:2] == (-3., .05)
+    assert selection(oracle, xyz)['pose'][0] < -2.5
     assert all(call[2] == xyz for call in oracle.calls) and len(oracle.calls) <= 160
     assert selection(VerticalPreferenceOracle(lambda point: False), xyz)['pose'] == selection()['pose']
 
@@ -210,3 +210,59 @@ def test_vertical_fit_cannot_rescue_invalid_horizontal_coverage():
         support_xy=[(-100., -100.), (100., 100.)], camera=camera, vertical_framing=oracle,
         vertical_support_xyz=[(0., 0., .2)]) is None
     assert not oracle.calls
+
+# The real publication -> semantic pending -> geometry -> planner boundary is
+# essential: preserving an alias alone does not publish confirmed XYZ.
+from test_semantic_search_node import semantic, context
+from test_observation_node import node
+from tb3_query.evidence_contract import MemorySnapshot
+
+
+@pytest.mark.parametrize('damage', [None, 'epoch', 'missing'])
+def test_confirmed_arrival_height_runs_from_actual_publisher_to_real_planner(
+        perception_node, semantic, monkeypatch, damage):
+    producer = perception_node
+    view, obj, _ = prepare_node(producer)
+    obj.confirmed = True
+    producer.p['final_project'] = True
+    producer._final_snapshot = lambda: MemorySnapshot(())
+    producer._final_association_sources = lambda: []
+    producer._refresh_positions = lambda: {'valid': True}
+    original = copy.deepcopy(producer.memory.serialize())
+    producer._publish_memory()
+    published = json.loads(producer.memory_pub.messages[-1].data)
+    track = published['landmarks'][0]
+    assert track['confirmed'] and track['framing_source']['surface_group'] == GROUP
+    assert producer.memory.serialize() == original  # No new class/identity vote.
+    published['semantic_snapshot'] = dict(map_epoch=0, objects=[dict(
+        entity_id='entity_test', occurrence_id='occurrence_test', aliases=[obj.object_id], position=[7., 22.],
+        geometry_valid=True, map_epoch=0, location_status='current', category='chair',
+        image_ids=[view.view_id])])
+    if damage == 'epoch':track['framing_source']['epoch'] = 1
+    if damage == 'missing':track.pop('framing_source')
+    semantic.memory = published
+    semantic.goal_tolerances = (.25, .1)
+    semantic._semantic_context_cb(context(reference_status='UNKNOWN', reference=None,
+        pending_ids=[obj.object_id], purpose='arrival', search_class='chair',
+        inspection_targets=[dict(entity_id='entity_test', occurrence_id='occurrence_test', aliases=[obj.object_id])]))
+    calls=[]
+    def real_planner(*args, **kwargs):
+        calls.append(kwargs)
+        return planner.choose_observation_candidate(*args, **kwargs)
+    monkeypatch.setattr(observer, 'choose_observation_candidate', real_planner)
+    semantic._tick()
+    if damage:
+        assert not calls
+        assert (not semantic.request_pub.records or semantic.request_pub.records[-1]['request_id']=='')
+        assert 'missing retained measured height' in semantic.semantic_status_pub.records[-1]['detail']
+    else:
+        assert len(calls) == 1 and len(calls[0]['vertical_support_xyz']) == len(GROUP['odom_xyz'])
+        assert calls[0]['vertical_framing'].image_border_fraction == .10
+        selected=semantic.semantic_status_pub.records[-1]['selected']
+        assert selected and selected['vertical_framing']['arrival_tolerance_fits']
+        assert semantic.request_pub.records[-1]['track_id'] == obj.object_id
+    assert semantic.state.total_attempts == 0
+    # The legacy profile still does not publish confirmed inspection metadata.
+    producer.p['final_project'] = False
+    producer._publish_memory()
+    assert 'framing_source' not in json.loads(producer.memory_pub.messages[-1].data)['landmarks'][0]

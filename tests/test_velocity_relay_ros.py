@@ -1,4 +1,4 @@
-"""Opt-in DDS integration on isolated domain 149, with no Gazebo or robot."""
+"""Opt-in DDS integration on an explicitly isolated domain, with no robot."""
 import importlib.util
 import os
 from pathlib import Path
@@ -21,8 +21,12 @@ def test_real_node_construction_clock_callbacks_forwarding_and_watchdog(monkeypa
     spec = importlib.util.spec_from_file_location("relay_real_ros_smoke", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    # Explicit isolation is part of the test: never use the project's domain 49.
-    monkeypatch.setenv("ROS_DOMAIN_ID", "149")
+    # Explicit override permits a reserved smoke domain without touching the
+    # project or concurrently running evaluation domains. Default remains149.
+    domain = int(os.environ.get("ROS_SMOKE_DOMAIN_ID", "149"))
+    if not 0 <= domain <= 232 or domain in (49,85,86):
+        raise ValueError("smoke domain must be isolated from active project/evaluation domains")
+    monkeypatch.setenv("ROS_DOMAIN_ID", str(domain))
     monkeypatch.setenv("ROS_LOCALHOST_ONLY", "1")
     rclpy.init()
     relay = module.VelocityRelay()

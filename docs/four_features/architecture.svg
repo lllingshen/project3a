@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1050" viewBox="0 0 1600 1050">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#526576"/></marker></defs>
+<rect width="1600" height="1050" fill="#fff"/>
+<style>text{font-family:DejaVu Sans,Arial,sans-serif;fill:#193043}.title{font-size:34px;font-weight:700}.subtitle{font-size:21px;fill:#60717e}.boxTitle{font-size:25px;font-weight:700}.body{font-size:21px}.small{font-size:18px;fill:#526576}.line{stroke:#526576;stroke-width:2.6;fill:none;marker-end:url(#arrow)}</style>
+<text x="60" y="58" class="title" text-anchor="start">LocateAnything: object memory and evidence-guided navigation</text>
+<text x="60" y="96" class="subtitle" text-anchor="start">Project3A final-project profile · one shared motion owner · supported evidence before navigation</text>
+<rect x="60" y="123" width="22" height="22" rx="4" fill="#e8f0fa" stroke="#aebfc7"/>
+<text x="94" y="141" class="small" text-anchor="start">Inherited Project3A</text>
+<rect x="455" y="123" width="22" height="22" rx="4" fill="#fff1d4" stroke="#aebfc7"/>
+<text x="489" y="141" class="small" text-anchor="start">YiYuchen-inspired retained search</text>
+<rect x="1090" y="123" width="22" height="22" rx="4" fill="#e5f4ee" stroke="#aebfc7"/>
+<text x="1124" y="141" class="small" text-anchor="start">New final-project components</text>
+<rect x="60" y="195" width="430" height="190" rx="14" fill="#e8f0fa" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="82" y="234" class="boxTitle" text-anchor="start">① Observe the scene</text>
+<text x="82" y="273" class="body" text-anchor="start">RGB-D camera + image-time TF</text>
+<text x="82" y="304" class="body" text-anchor="start">LocateAnything → boxes + labels</text>
+<text x="82" y="335" class="body" text-anchor="start">Depth checks and source images</text>
+<rect x="570" y="195" width="460" height="190" rx="14" fill="#e5f4ee" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="592" y="234" class="boxTitle" text-anchor="start">② Remember objects</text>
+<text x="592" y="273" class="body" text-anchor="start">Check color; encode foreground crops</text>
+<text x="592" y="304" class="body" text-anchor="start">Stable IDs + current / past locations</text>
+<text x="592" y="335" class="body" text-anchor="start">DINOv2 + repeated old-location checks</text>
+<rect x="1110" y="195" width="430" height="190" rx="14" fill="#e5f4ee" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="1132" y="234" class="boxTitle" text-anchor="start">③ Understand the request</text>
+<text x="1132" y="273" class="body" text-anchor="start">Target and reference are separate</text>
+<text x="1132" y="304" class="body" text-anchor="start">Color, relation, ID and time qualifier</text>
+<text x="1132" y="335" class="body" text-anchor="start">Keep task ID, revision and budget</text>
+<path d="M 490 290 H 570" class="line"/>
+<path d="M 800 385 V 458" class="line"/>
+<text x="800" y="426" class="small" text-anchor="middle">One versioned snapshot</text>
+<path d="M 1325 385 V 420 H 1065 V 500 H 1030" class="line"/>
+<rect x="570" y="460" width="460" height="190" rx="14" fill="#e5f4ee" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="592" y="499" class="boxTitle" text-anchor="start">④ Check the evidence</text>
+<text x="592" y="538" class="body" text-anchor="start">Compare objects across saved views</text>
+<text x="592" y="569" class="body" text-anchor="start">Old relation → current object</text>
+<text x="592" y="600" class="body" text-anchor="start">Identity + location + color + geometry</text>
+<rect x="60" y="460" width="430" height="190" rx="14" fill="#e5f4ee" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="82" y="499" class="boxTitle" text-anchor="start">Look or search safely</text>
+<text x="82" y="538" class="body" text-anchor="start">Existing map, frontiers and view poses</text>
+<text x="82" y="569" class="body" text-anchor="start">Rank views near the requested object</text>
+<text x="82" y="600" class="body" text-anchor="start">A new usable view adds new evidence</text>
+<path d="M 570 555 H 490" class="line"/>
+<text x="530" y="538" class="small" text-anchor="middle">LOOK</text>
+<text x="530" y="583" class="small" text-anchor="middle">SEARCH</text>
+<path d="M 275 460 V 385" class="line"/>
+<text x="345" y="429" class="small" text-anchor="middle">Fresh image</text>
+<rect x="1110" y="460" width="430" height="190" rx="14" fill="#e5f4ee" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="1132" y="499" class="boxTitle" text-anchor="start">Ask or finish safely</text>
+<text x="1132" y="538" class="body" text-anchor="start">ASK → a useful, task-bound question</text>
+<text x="1132" y="569" class="body" text-anchor="start">UNCONFIRMED → budget exhausted</text>
+<text x="1132" y="600" class="body" text-anchor="start">ERROR → sensor / model / TF / motion</text>
+<path d="M 1030 555 H 1110" class="line"/>
+<path d="M 1450 460 V 385" class="line"/>
+<text x="1450" y="428" class="small" text-anchor="middle">Bound answer</text>
+<rect x="60" y="735" width="430" height="150" rx="14" fill="#fff1d4" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="82" y="774" class="boxTitle" text-anchor="start">Retain one request</text>
+<text x="82" y="813" class="body" text-anchor="start">Retry after relevant new evidence</text>
+<text x="82" y="844" class="body" text-anchor="start">Finite attempts, views and wall time</text>
+<path d="M 275 650 V 735" class="line"/>
+<rect x="570" y="735" width="285" height="180" rx="14" fill="#e5f4ee" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="592" y="774" class="boxTitle" text-anchor="start">Coordinator</text>
+<text x="592" y="813" class="body" text-anchor="start">One motion owner</text>
+<text x="592" y="844" class="body" text-anchor="start">Cancel + confirm idle</text>
+<text x="592" y="875" class="body" text-anchor="start">Task / revision tokens</text>
+<rect x="905" y="735" width="285" height="180" rx="14" fill="#e8f0fa" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="927" y="774" class="boxTitle" text-anchor="start">Nav2 navigation</text>
+<text x="927" y="813" class="body" text-anchor="start">Safe approach / view</text>
+<text x="927" y="844" class="body" text-anchor="start">Action server</text>
+<text x="927" y="875" class="body" text-anchor="start">Reports reached / failed</text>
+<rect x="1240" y="735" width="300" height="180" rx="14" fill="#e5f4ee" stroke="#b1c6cc" stroke-width="1.5"/>
+<text x="1262" y="774" class="boxTitle" text-anchor="start">Verify after arrival</text>
+<text x="1262" y="813" class="body" text-anchor="start">Fresh stationary view</text>
+<text x="1262" y="844" class="body" text-anchor="start">Recheck same request</text>
+<text x="1262" y="875" class="body" text-anchor="start">Verified or unconfirmed</text>
+<path d="M 800 650 V 700 H 712 V 735" class="line"/>
+<text x="824" y="695" class="small" text-anchor="middle">NAVIGATE</text>
+<path d="M 490 810 H 570" class="line"/>
+<path d="M 855 825 H 905" class="line"/>
+<path d="M 1190 825 H 1240" class="line"/>
+<path d="M 1390 915 V 960 H 800 V 915" class="line"/>
+<text x="1090" y="988" class="small" text-anchor="middle">Arrival is not semantic success</text>
+<text x="60" y="1008" class="small" text-anchor="start">Geometry stays in a fixed odometry epoch; map corrections reproject it. Runtime uses no simulator truth.</text>
+<text x="60" y="1037" class="small" text-anchor="start">Implementation diagram. Unit, development-model and real-navigation results are reported separately.</text>
+</svg>

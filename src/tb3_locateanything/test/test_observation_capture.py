@@ -202,3 +202,42 @@ def test_actual_observer_request_new_capture_then_normal_catalog_decides(active,
                            dict(request_id='catalog', answer=answer, inference_seconds=.2))
     assert active.target.confirmed is confirmed
     assert ledger.total_attempts == 1
+
+
+@pytest.mark.parametrize('purpose',['inspect','arrival'])
+def test_confirmed_target_actual_ledger_capture_consumer_path(active,purpose):
+    active.p['final_project']=True
+    active.target.confirmed=True
+    ctx=dict(task_id='owned',task_revision=1,map_epoch=0,started_stamp_ns=98*SECOND,
+        inspection_targets=[dict(entity_id='entity_0',occurrence_id='occurrence_0',aliases=[active.target.object_id])])
+    active.final_search_context=ctx
+    ledger=RevisitState(namespace='confirmed-integration')
+    ledger.clock(98*SECOND);ledger.reconcile([active.target.object_id],98*SECOND)
+    goal=ledger.offer(active.target.object_id,(1.,0.,0.),(1.,0.),98*SECOND)
+    ledger.records[goal['request_id']]['capture_owner']=dict(task_id='owned',task_revision=1,map_epoch=0,
+        phase_started_ns=98*SECOND,observation_id=goal['request_id'],purpose=purpose,
+        entity_id='entity_0',occurrence_id='occurrence_0')
+    ledger.event(dict(goal,event='dispatched'),98*SECOND)
+    ledger.event(dict(goal,event='succeeded'),99*SECOND,0)
+    request=ledger.capture_request(100*SECOND,0)
+    active._observation_capture_cb(String(data=json.dumps(request)))
+    assert active._observe_dedicated()
+    assert len(active.catalog_queue)==1
+    view,_=active.catalog_queue[0]
+    assert view.payload['metadata']['observation_capture']['owner']==request['owner']
+    assert active.target.confirmed and ledger.total_attempts==1
+
+
+@pytest.mark.parametrize('change',['task','revision','phase','occurrence'])
+def test_confirmed_capture_stale_owner_rejected_with_reason(active,change):
+    active.p['final_project']=True;active.target.confirmed=True
+    ctx=dict(task_id='owned',task_revision=1,map_epoch=0,started_stamp_ns=98*SECOND,
+        inspection_targets=[dict(entity_id='entity_0',occurrence_id='occurrence_0',aliases=[active.target.object_id])])
+    active.final_search_context=ctx
+    owner=dict(task_id='owned',task_revision=1,map_epoch=0,phase_started_ns=98*SECOND,
+        observation_id=active.capture_message['request_id'],purpose='inspect',entity_id='entity_0',occurrence_id='occurrence_0')
+    key={'task':'task_id','revision':'task_revision','phase':'phase_started_ns','occurrence':'occurrence_id'}[change]
+    owner[key]='stale'
+    offer(active,owner=owner)
+    assert active.capture_request is None and not active.catalog_queue
+    assert active.events[-1]['state']=='observation_capture_rejected'

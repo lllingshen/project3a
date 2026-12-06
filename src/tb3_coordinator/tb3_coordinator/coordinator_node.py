@@ -25,7 +25,7 @@ State model
 Subscribed topics
 -----------------
   /user_command                          std_msgs/String
-  /semantic_query_node/selected_target   tb3_interfaces/SemanticQueryResult
+  /semantic_query_node/selected_target   tb3_query/SemanticQueryResult
   /nav_goal_adapter_node/goal_pose       geometry_msgs/PoseStamped
 
 Published topics
@@ -38,6 +38,8 @@ Published topics
 from __future__ import annotations
 
 from enum import Enum, auto
+from .retained_search import RetainedSearchMixin
+from .final_project import FinalProjectMixin
 from copy import deepcopy
 
 import rclpy
@@ -53,7 +55,7 @@ from action_msgs.msg import GoalStatus, GoalStatusArray
 from action_msgs.srv import CancelGoal
 
 try:
-    from tb3_interfaces.msg import SemanticQueryResult
+    from tb3_query.msg import SemanticQueryResult
 except ImportError:
     SemanticQueryResult = None
 
@@ -66,20 +68,37 @@ class Mode(Enum):
     TARGET_REACHED = auto()
     TARGET_FAILED = auto()
     PERCEPTION_SWEEP = auto()
+    SEARCHING = auto()
+    SEARCH_STOPPING = auto()
 
 
-class CoordinatorNode(Node):
+class CoordinatorNode(FinalProjectMixin, RetainedSearchMixin, Node):
 
     def __init__(self) -> None:
         super().__init__("coordinator_node")
 
         if SemanticQueryResult is None:
             self.get_logger().fatal(
-                "tb3_interfaces messages not found. Source install/setup.bash."
+                "tb3_query messages not found. Source install/setup.bash."
             )
             raise RuntimeError("SemanticQueryResult not available")
 
         # ── Parameters ────────────────────────────────────────────────────
+        self.declare_parameter("final_project", False)
+        self.declare_parameter("semantic_search_mode", "semantic")
+        self.declare_parameter("semantic_near_distance_m", 1.5)
+        self.declare_parameter("memory_classes", ["chair", "person", "trash can"])
+        self.declare_parameter("task_wall_budget_sec", 420.0)
+        self.declare_parameter("evidence_wait_sec", 3.0)
+        self.declare_parameter("evidence_wait_episodes", 2)
+        self.declare_parameter("arrival_xy_tolerance_m", 0.25)
+        self.declare_parameter("task_answer_budget_sec", 60.0)
+        self.declare_parameter("task_max_questions", 3)
+        self.declare_parameter("task_max_looks", 6)
+        self.declare_parameter("retained_search", False)
+        self.declare_parameter("search_budget_sec", 240.0)
+        self.declare_parameter("search_max_attempts", 6)
+        self.declare_parameter("search_min_explore_sec", 10.0)
         self.declare_parameter("user_command_topic", "/user_command")
         self.declare_parameter("exploration_enabled_topic", "/exploration_enabled")
         self.declare_parameter("query_command_topic", "/semantic_query_node/command")
@@ -165,6 +184,7 @@ class CoordinatorNode(Node):
         self.create_subscription(GoalStatusArray, action_path + "/_action/status",
                                  self._nav_status_cb, status_qos)
 
+        self._init_retained_search()
         self._set_exploration(True)
         self._publish_status("started in EXPLORING mode")
 
@@ -205,6 +225,8 @@ class CoordinatorNode(Node):
     # ── Callbacks ─────────────────────────────────────────────────────────
 
     def _user_command_cb(self, msg: String) -> None:
+        if getattr(self, "_search", None) is not None:
+            return self._search_user_command(msg)
         cmd = msg.data.strip()
         if not cmd:
             return
@@ -309,6 +331,8 @@ class CoordinatorNode(Node):
             self._schedule_resume()
 
     def _query_result_cb(self, msg: SemanticQueryResult) -> None:
+        if getattr(self, "_search", None) is not None:
+            return self._search_result_cb(msg)
         if self._mode != Mode.SEMANTIC_QUERYING or not self._command_forwarded:
             return
         if msg.query_text != self._active_command:
@@ -336,6 +360,8 @@ class CoordinatorNode(Node):
             self._schedule_resume()
 
     def _goal_pose_cb(self, msg: PoseStamped) -> None:
+        if getattr(self, "_search", None) is not None:
+            return  # Opt-in goals require the correlated adapter envelope.
         if not self._command_forwarded:
             return
         stamp_ns = msg.header.stamp.sec * 1000000000 + msg.header.stamp.nanosec
@@ -365,6 +391,9 @@ class CoordinatorNode(Node):
 
     def _send_nav2_goal(self, pose: PoseStamped) -> None:
         if not self._nav_client.server_is_ready():
+            if getattr(self, "_final_enabled", False):
+                self._final_stop("ERROR", "Nav2 action server unavailable")
+                return
             self.get_logger().warn("[nav2] Action server not ready, failing")
             self._set_mode(Mode.TARGET_FAILED)
             self._publish_status("Nav2 action server not available")
@@ -382,7 +411,14 @@ class CoordinatorNode(Node):
         future = self._nav_client.send_goal_async(
             goal_msg, feedback_callback=self._nav_feedback_cb)
         command_id = self._command_id
-        future.add_done_callback(lambda done: self._nav_goal_response_cb(done, command_id))
+        if getattr(self, "_final_enabled", False):
+            from uuid import uuid4
+            key = uuid4().hex
+            self._final_outstanding.add(key)
+            self._final_bind_arrival(pose, key)
+            future.add_done_callback(lambda done: self._final_nav_goal_response(done, command_id, key))
+        else:
+            future.add_done_callback(lambda done: self._nav_goal_response_cb(done, command_id))
 
     def _nav_goal_response_cb(self, future, command_id=None) -> None:
         goal_handle = future.result()
@@ -520,6 +556,12 @@ class CoordinatorNode(Node):
     # ── Resume exploration ────────────────────────────────────────────────
 
     def _schedule_resume(self) -> None:
+        if getattr(self, "_search", None) is not None:
+            self._search.finish()
+            self._search_goal_deadline = None
+            self._set_exploration(False)
+            self._publish_status("retained command finished; waiting for next command")
+            return
         if not self._auto_resume:
             self.get_logger().info(
                 "Auto-resume disabled, staying in %s" % self._mode.name)

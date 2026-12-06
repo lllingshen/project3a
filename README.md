@@ -1,4 +1,24 @@
-# LocateAnything Semantic Navigation — Project 3
+# LocateAnything Semantic Navigation — Project 3A
+
+## Final project: four features
+
+The final profile adds relational object selection, search around a known
+reference, object identity and location history, and clarification that continues
+the same navigation task. The implementation comes from the validated
+`c8002e4` snapshot used for the December feature recordings.
+
+- [Feature demos](docs/demo.md)
+- [Build, launch, and command instructions](docs/four_features/COMMANDS.md)
+- [Architecture](docs/four_features/architecture.svg) and
+  [temporal-memory method](docs/four_features/TEMPORAL_MEMORY.md)
+
+Use `final_project.launch.py` for these features. The original
+`locateanything_demo.launch.py` profile remains available and is described below.
+This snapshot uses `tb3_query` for both semantic reasoning and the
+`SemanticQueryResult` message. Build in a clean workspace if an older checkout
+used the separate `tb3_interfaces` package.
+
+## Original Project 3A
 
 A TurtleBot3 explores a room, builds a map, and remembers the objects it sees.
 You then give it a command, and it navigates to a remembered object.
@@ -162,10 +182,11 @@ correct object was selected.**
 |---|---|
 | `tb3_bringup` | Launch files, scenes, robot setup, and RViz configuration |
 | `tb3_locateanything` | LocateAnything inference, visual memory, RGB-D localization, and target selection |
-| `tb3_interfaces` | Target-selection message shared by perception and navigation |
-| `tb3_coordinator` | Pause exploration, dispatch navigation, and report command status |
+| `tb3_query` | Shared target-selection message, typed tasks, relational reasoning, and evidence contracts |
+| `tb3_coordinator` | Task state, clarification, bounded search, verified arrival, and navigation control |
 | `tb3_nav_adapter` | Choose a safe position near the selected object |
 | `tb3_frontier_exploration` | Explore unmapped parts of the room |
+| `tb3_detector`, `tb3_localizer`, `tb3_memory` | Retained optional YOLO course baseline |
 
 ## More
 

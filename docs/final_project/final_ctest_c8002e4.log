@@ -1,0 +1,33 @@
+Internal ctest changing into directory: /dev/shm/project3a-functional-20261201/build/tb3_frontier_exploration
+Test project /dev/shm/project3a-functional-20261201/build/tb3_frontier_exploration
+      Start  1: semantic_search_protocol
+ 1/11 Test  #1: semantic_search_protocol .........   Passed    0.00 sec
+      Start  2: footprint_bridge
+ 2/11 Test  #2: footprint_bridge .................   Passed    0.00 sec
+      Start  3: footprint_proof
+ 3/11 Test  #3: footprint_proof ..................   Passed    0.00 sec
+      Start  4: goal_selection_policy
+ 4/11 Test  #4: goal_selection_policy ............   Passed    0.00 sec
+      Start  5: exploration_policy
+ 5/11 Test  #5: exploration_policy ...............   Passed    0.00 sec
+      Start  6: safe_frontier
+ 6/11 Test  #6: safe_frontier ....................   Passed    0.01 sec
+      Start  7: observation_protocol
+ 7/11 Test  #7: observation_protocol .............   Passed    0.00 sec
+      Start  8: observation_selection
+ 8/11 Test  #8: observation_selection ............   Passed    0.12 sec
+      Start  9: navigation_readiness
+ 9/11 Test  #9: navigation_readiness .............   Passed    0.68 sec
+      Start 10: cppcheck
+10/11 Test #10: cppcheck .........................   Passed    0.08 sec
+      Start 11: pep257
+11/11 Test #11: pep257 ...........................   Passed    0.10 sec
+
+100% tests passed, 0 tests failed out of 11
+
+Label Time Summary:
+cppcheck    =   0.08 sec*proc (1 test)
+linter      =   0.18 sec*proc (2 tests)
+pep257      =   0.10 sec*proc (1 test)
+
+Total Test time (real) =   0.99 sec

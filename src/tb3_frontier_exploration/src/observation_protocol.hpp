@@ -15,12 +15,13 @@
 namespace tb3_frontier_exploration
 {
 // A proposal is a sensor-derived observation position, never an object goal.
-// Repeated publications may renew its timestamp, but cannot change its pose.
+// Repeated publications preserve both its original timestamp and pose.
 struct ObservationRequest
 {
   std::string request_id, track_id, frame_id;
   int64_t stamp_ns{0};
   double x{0}, y{0}, yaw{0};
+  std::string retire_request_id, retire_reason;
   bool clear() const {return request_id.empty();}
 };
 
@@ -48,7 +49,15 @@ inline std::optional<ObservationRequest> parse_observation_request(
     ObservationRequest r;
     r.request_id = j["request_id"].get<std::string>();
     if (r.clear()) {
-      if (j.size() != 1) {throw std::runtime_error("clear request may contain only request_id");}
+      if (j.size() == 1) {return r;}  // Legacy all-owner cancellation.
+      if (j.size() != 4 || !j.contains("retire_request_id") || !j.contains("track_id") ||
+          !j.contains("reason") || !j["retire_request_id"].is_string() ||
+          !j["track_id"].is_string() || !j["reason"].is_string())
+      {throw std::runtime_error("invalid scoped retire schema");}
+      r.retire_request_id=j["retire_request_id"].get<std::string>();
+      r.track_id=j["track_id"].get<std::string>(); r.retire_reason=j["reason"].get<std::string>();
+      if (!observation_id_valid(r.retire_request_id) || !observation_id_valid(r.track_id) || r.retire_reason.size()>512)
+      {throw std::runtime_error("invalid scoped retire identity/reason");}
       return r;
     }
     const std::set<std::string> fields{"request_id", "track_id", "frame_id", "stamp_ns", "x", "y", "yaw"};
@@ -171,7 +180,7 @@ inline bool observation_grid_contains(const GridView & grid, double wx, double w
 inline bool same_observation(const ObservationRequest & a, const ObservationRequest & b)
 {
   return a.request_id == b.request_id && a.track_id == b.track_id && a.frame_id == b.frame_id &&
-         a.x == b.x && a.y == b.y && a.yaw == b.yaw;
+         a.stamp_ns == b.stamp_ns && a.x == b.x && a.y == b.y && a.yaw == b.yaw;
 }
 
 // One proposal in flight. Retired IDs are never evicted: at the bounded cap

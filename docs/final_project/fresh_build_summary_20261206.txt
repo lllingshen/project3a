@@ -1,0 +1,19 @@
+Starting >>> tb3_detector
+Finished <<< tb3_detector [0.47s]
+Starting >>> tb3_frontier_exploration
+Finished <<< tb3_frontier_exploration [17.3s]
+Starting >>> tb3_localizer
+Finished <<< tb3_localizer [0.43s]
+Starting >>> tb3_memory
+Finished <<< tb3_memory [0.44s]
+Starting >>> tb3_query
+Finished <<< tb3_query [1.74s]
+Starting >>> tb3_locateanything
+Finished <<< tb3_locateanything [0.44s]
+Starting >>> tb3_nav_adapter
+Finished <<< tb3_nav_adapter [0.44s]
+Starting >>> tb3_coordinator
+Finished <<< tb3_coordinator [0.44s]
+Starting >>> tb3_bringup
+Finished <<< tb3_bringup [0.63s]
+Summary: 9 packages finished [22.5s]

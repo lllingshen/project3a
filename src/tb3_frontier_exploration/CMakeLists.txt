@@ -50,6 +50,10 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
+  add_executable(test_semantic_search_protocol test/test_semantic_search_protocol.cpp)
+  target_compile_features(test_semantic_search_protocol PRIVATE cxx_std_17)
+  target_link_libraries(test_semantic_search_protocol nlohmann_json::nlohmann_json)
+  add_test(NAME semantic_search_protocol COMMAND test_semantic_search_protocol)
   add_executable(test_footprint_bridge test/test_footprint_bridge.cpp)
   target_compile_features(test_footprint_bridge PRIVATE cxx_std_17)
   add_test(NAME footprint_bridge COMMAND test_footprint_bridge)

@@ -133,7 +133,8 @@ def _surface_distance(first, second):
 
 class Memory:
     def __init__(self, max_views=12, max_age_sec=1800, merge_distance=.45,
-                 view_distance=.6, view_angle_rad=.5, class_labels=(), confirm_classes=False):
+                 view_distance=.6, view_angle_rad=.5, class_labels=(), confirm_classes=False,
+                 temporal_memory=None):
         if int(max_views) != max_views or max_views < 1:
             raise ValueError("max_views must be a positive integer")
         limits = (max_age_sec, merge_distance, view_distance, view_angle_rad)
@@ -145,11 +146,15 @@ class Memory:
         self.view_distance = float(view_distance)
         self.view_angle_rad = float(view_angle_rad)
         self.confirm_classes = bool(confirm_classes)
+        self.temporal_memory = temporal_memory
         self.class_labels = {str(label).strip().lower().replace(" ", "_")
                              for label in class_labels} | {"person", "chair", "trash_can", "object"}
         self.clear()
 
     def clear(self):
+        if self.temporal_memory is not None and self.temporal_memory.entities:
+            self.temporal_memory.reset_epoch(self.temporal_memory.epoch + 1)
+        self._temporal_tracks = {}
         self.views = []
         self.landmarks = {}
         self._next_view = 0
@@ -308,6 +313,11 @@ class Memory:
             if old_id in track.cannot_link:
                 track.cannot_link.remove(old_id)
                 track.cannot_link.add(new_id)
+        if self.temporal_memory is not None:
+            for entity_id, alias in list(self._temporal_tracks.items()):
+                if alias == old_id:
+                    self._temporal_tracks[entity_id] = new_id
+                    self.temporal_memory.bind_alias(entity_id, new_id)
 
     def _eviction_key(self, view):
         ids = {o["object_id"] for o in view.observations if o["object_id"] in self.landmarks}
@@ -462,7 +472,15 @@ class Memory:
             raise ValueError("view is expired, evicted, or from another map session")
 
     def remember(self, view, label, box, x, y, description="", support_points=None,
-                 class_evidence_complete=True, identity_depth=None):
+                 class_evidence_complete=True, identity_depth=None, temporal_evidence=None):
+        if self.temporal_memory is not None:
+            return self._remember_temporal(view, label, box, x, y, description, support_points,
+                                           class_evidence_complete, identity_depth, temporal_evidence or {})
+        return self._remember_legacy(view, label, box, x, y, description, support_points,
+                                     class_evidence_complete, identity_depth)
+
+    def _remember_legacy(self, view, label, box, x, y, description="", support_points=None,
+                         class_evidence_complete=True, identity_depth=None):
         """Associate observations, using odom surface support when both have it.
 
         Map-point distance is only a fallback for legacy observations lacking
@@ -532,6 +550,164 @@ class Memory:
             self.landmarks[oid] = obj
         return self._record_observation(obj, view, label, box, x, y, description, support,
                                         class_evidence_complete, identity_depth)
+
+    def _remember_temporal(self, view, label, box, x, y, description, support_points,
+                           class_evidence_complete, identity_depth, evidence):
+        """Choose an occurrence before legacy association can average movement.
+
+        Existing independent class votes, request history and cannot-link rules
+        still use _record_observation. The feature gate must consult current()
+        because class confirmation alone does not resolve a moved identity.
+        """
+        from .temporal_memory import Observation
+        self._require_view(view)
+        if not isinstance(class_evidence_complete, bool):
+            raise ValueError('class evidence completeness must be boolean')
+        box, support = _box(box), _support(support_points)
+        x, y, _ = self._pose(x, y, 0)
+        if 'position_odom' in evidence:
+            x, y, _ = self._pose(*evidence['position_odom'], 0)
+        label = str(label).strip().lower().replace(' ', '_')
+        if not label:
+            raise ValueError('empty object label')
+        proof = self._identity_depth(view, box, identity_depth) if identity_depth else None
+        support_xyz = tuple(tuple(p) for p in proof['surface_group']['odom_xyz']) if proof else ()
+        provenance = copy.deepcopy(evidence.get('provenance', {}))
+        # Raw 3-D support supplied by the independent verifier is admitted only
+        # with exact synchronized image/depth/epoch provenance.
+        if (not support_xyz and provenance.get('support_valid') is True
+                and provenance.get('view_id') == view.view_id
+                and provenance.get('stamp_ns') == view.stamp_ns
+                and provenance.get('epoch') == self.temporal_memory.epoch
+                and 0 < provenance.get('depth_stamp_ns', 0)
+                and abs(provenance['depth_stamp_ns']-view.stamp_ns) <= 5_000_000):
+            points = evidence.get('support_xyz', ())
+            if 1 <= len(points) <= 64 and all(len(p) == 3 and all(math.isfinite(float(v)) for v in p) for p in points):
+                support_xyz = tuple(tuple(map(float, p)) for p in points)
+        visible = []
+        for existing in view.observations:
+            if _iou(existing['box'], box) < .2:
+                state = self.temporal_memory.current(existing['object_id'])
+                if state:
+                    visible.append(state['entity_id'])
+        matched = self.match_box(view, box)
+        temporal_label = label
+        # Same-frame strongly overlapping class calls still describe one
+        # physical instance and must expose the original class conflict.
+        if matched and any(o['object_id'] == matched.object_id and _iou(o['box'], box) >= .6
+                           for o in view.observations):
+            temporal_label = matched.label
+        observation = Observation(
+            '%s:%s:%s' % (view.view_id, ','.join('%.3f' % v for v in box), label),
+            view.view_id, view.stamp_ns, self.temporal_memory.epoch, temporal_label,
+            (x, y), (view.x, view.y), tuple(box), float(evidence.get('uncertainty_m', .04)),
+            support_xyz, tuple(evidence.get('descriptor', ())) if evidence.get('appearance_valid') is True else (),
+            copy.deepcopy(evidence.get('measured_attributes', {})), provenance, tuple(visible),
+            not self.confirm_classes)
+        admission = self.temporal_memory.ingest(observation)
+        if admission.action in ('relocated','stationary_consolidated'):
+            obj = self._apply_temporal_relocation(admission)
+        else:
+            obj = self.landmarks.get(self._temporal_tracks.get(admission.entity_id))
+        if obj is None:
+            if self.confirm_classes:
+                oid = 'candidate_%d' % self._next_candidate
+                self._next_candidate += 1
+            else:
+                oid = self._allocate_id(label)
+            obj = Landmark(oid, label, x, y, 0, view.stamp_ns, confirmed=not self.confirm_classes)
+            self.landmarks[oid] = obj
+            self._temporal_tracks[admission.entity_id] = oid
+            self.temporal_memory.bind_alias(admission.entity_id, oid)
+        obj = self._record_observation(obj, view, label, box, x, y, description, support,
+                                       class_evidence_complete, proof)
+        self.temporal_memory.bind_alias(admission.entity_id, obj.object_id,
+                                        confirmed=obj.confirmed and not obj.conflicted, category=obj.label)
+        # Promotion on this second independent view may now complete relocation.
+        entity = self.temporal_memory._resolve(admission.entity_id)
+        relocation = (None if self.temporal_memory.defer_relocations else
+                      self.temporal_memory._try_relocation(entity))
+        if relocation is not None:
+            obj = self._apply_temporal_relocation(relocation)
+        state = self.temporal_memory.current(obj.object_id)
+        if state:
+            obj.x, obj.y = state['position']
+        return obj
+
+    def finalize_temporal_view(self, view):
+        if self.temporal_memory is None:
+            return []
+        self._require_view(view)
+        # A frame publishes one coherent temporal/gallery transaction. Images
+        # and immutable observations are not copied; only association metadata.
+        memory=self.temporal_memory
+        pending=any(e.identity_status=='unresolved' and not e.merged_into for e in memory.entities.values())
+        backup=self._association_backup() if pending else None
+        try:
+            admissions = memory.finalize_view(view.view_id)
+            for admission in admissions:
+                self._apply_temporal_relocation(admission)
+        except Exception:
+            if backup is not None:self._restore_association_backup(backup)
+            raise
+        if admissions and all(a.action=='stationary_consolidated' for a in admissions):
+            self._stationary_undo=(memory.version,backup,tuple(v.view_id for v in self.views))
+        return admissions
+
+    def _association_backup(self):
+        temporal=self.temporal_memory
+        return dict(temporal={k:copy.deepcopy(getattr(temporal,k)) for k in
+            ('entities','occurrences','aliases','_observation_entities','events','version')},
+            gallery={k:copy.deepcopy(getattr(self,k)) for k in
+            ('landmarks','_temporal_tracks','_identity_relations','_next_object','_next_candidate')},
+            views={v.view_id:copy.deepcopy(v.observations) for v in self.views})
+
+    def _restore_association_backup(self,backup):
+        for key,value in backup['temporal'].items():setattr(self.temporal_memory,key,value)
+        for key,value in backup['gallery'].items():setattr(self,key,value)
+        for view in self.views:view.observations[:]=backup['views'][view.view_id]
+
+    def undo_stationary_consolidation(self,version):
+        undo=getattr(self,'_stationary_undo',None)
+        if (undo is None or undo[0]!=version or self.temporal_memory.version!=version
+                or tuple(v.view_id for v in self.views)!=undo[2]):
+            raise ValueError('rollback requires latest stationary association with no dependent evidence')
+        self._restore_association_backup(undo[1])
+        # Never recycle a previously published memory/certificate version.
+        self.temporal_memory.version=version
+        self.temporal_memory._event('stationary_consolidation_reversed',association_version=version)
+        self._stationary_undo=None
+
+    def _apply_temporal_relocation(self, admission):
+        if admission.action=='stationary_consolidated':
+            aliases=[self._temporal_tracks.get(e) for e in (admission.entity_id,admission.retired_entity_id)]
+            tracks=[self.landmarks[a] for a in aliases if a in self.landmarks]
+            if not tracks:
+                return None
+            obj=self._merge_tracks(tracks) if len(tracks)>1 else tracks[0]
+            self._temporal_tracks.pop(admission.retired_entity_id,None)
+            self._temporal_tracks[admission.entity_id]=obj.object_id
+            state=self.temporal_memory.current(admission.entity_id)
+            obj.x,obj.y=state['position']
+            return obj
+        old_alias = self._temporal_tracks.get(admission.entity_id)
+        new_alias = self._temporal_tracks.get(admission.retired_entity_id)
+        obj = self.landmarks.get(new_alias)
+        # Remove old-location gallery observations from ACTIVE memory; their
+        # original geometry/crop provenance survives in temporal history.
+        if old_alias and old_alias != new_alias:
+            self.landmarks.pop(old_alias, None)
+            for view in self.views:
+                view.observations[:] = [o for o in view.observations if o['object_id'] != old_alias]
+            if obj is not None:
+                self._rename_track(obj, old_alias)
+        self._temporal_tracks.pop(admission.retired_entity_id, None)
+        if obj is not None:
+            self._temporal_tracks[admission.entity_id] = obj.object_id
+            state = self.temporal_memory.current(admission.entity_id)
+            obj.x, obj.y = state['position']
+            obj.support_points = [(p[0], p[1]) for p in state['support_xyz']]
+        return obj
 
     def _record_observation(self, obj, view, label, box, x, y, description, support,
                             class_evidence_complete, identity_depth):
@@ -788,6 +964,12 @@ class Memory:
         compact = re.sub(r"[ _]+", "", label)
         label = next(name for name in labels if name.replace("_", "") == compact)
         oid = "%s_%d" % (label, int(index))
+        if self.temporal_memory is not None:
+            state = self.temporal_memory.current(oid)
+            if state is not None:
+                if state['identity_status'] != 'accepted' or state['location_status'] != 'current':
+                    raise InvalidObjectReference('%s has unresolved identity or current location' % oid)
+                oid = self._temporal_tracks.get(state['entity_id'], oid)
         if oid not in self.landmarks:
             raise UnknownObjectId("%s not in visual memory" % oid)
         if not self.landmarks[oid].confirmed:
@@ -866,4 +1048,11 @@ class Memory:
                     label: [dict(viewpoint) for viewpoint in sources]
                     for label, sources in o.label_viewpoints.items()}
             result["landmarks" if o.confirmed else "pending_landmarks"].append(record)
+            if self.temporal_memory is not None:
+                record['temporal'] = self.temporal_memory.current(o.object_id)
+        if self.temporal_memory is not None:
+            result['temporal_schema_version'] = self.temporal_memory.SCHEMA_VERSION
+            result['temporal_version'] = self.temporal_memory.version
+            result['temporal_epoch'] = self.temporal_memory.epoch
+            result['temporal_events'] = copy.deepcopy(self.temporal_memory.events[-20:])
         return result

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""LocateAnything perception, visual memory and command lookup.
+"""LocateAnything perception, visual memory and command lookup, without YOLO.
 
 Frozen camera/laser observations provide the evidence for both cataloguing and
 later description queries. The coordinator and Nav2 remain the motion owners.
 """
+from dataclasses import asdict
 import base64
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +27,8 @@ from nav_msgs.msg import Odometry
 from std_msgs.msg import Bool, String
 from visualization_msgs.msg import Marker, MarkerArray
 import tf2_ros
-from tb3_interfaces.msg import SemanticQueryResult
+from tb3_query.msg import SemanticQueryResult
+from tb3_query.retained_protocol import SearchMiss, UnsupportedSearch, metadata, retry_evidence
 
 from .geometry import (CameraCalibration, Quaternion, Transform3D, Vector3,
                        transform_point, validate_camera_calibration)
@@ -43,6 +45,11 @@ from .output_parser import parse_locateanything_output
 from .gallery import (build_gallery, has_spatial_relation, select_gallery_box,
                       select_gallery_part, validate_gallery_part, validate_gallery_part_groups)
 from .worker_client import WorkerClient
+from .semantic_memory_bridge import SemanticMemoryMixin, AppearancePending
+from .semantic_query_bridge import SemanticQueryBridge
+from .temporal_memory import TemporalMemory
+from tb3_query.task_spec import task_from_dict
+from tb3_query.evidence_availability import EvidenceUnavailable, TransformAvailability
 
 
 def stamp_ns(msg):
@@ -59,10 +66,16 @@ def odom_pose(msg):
     return p.x, p.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y*q.y + q.z*q.z))
 
 
-class LocateAnythingNode(Node):
+class LocateAnythingNode(SemanticMemoryMixin, SemanticQueryBridge, Node):
     def __init__(self):
         super().__init__("locateanything_node")
         defaults = {
+            "retained_search": False,
+            "final_project": False, "semantic_near_distance_m": 1.5,
+            "appearance_model_directory": "",
+            "appearance_python": "/home/lingshen/miniforge3/envs/locateanything3b/bin/python",
+            "appearance_device": "cpu", "appearance_timeout_sec": 20.0,
+            "support_uncertainty_m": .04,
             "worker_python": "/home/lingshen/miniforge3/envs/locateanything3b/bin/python",
             "model_path": "/home/lingshen/research/locateanything_standalone/models/LocateAnything-3B",
             "eagle_path": "/home/lingshen/research/locateanything_standalone/Eagle/Embodied",
@@ -90,6 +103,8 @@ class LocateAnythingNode(Node):
         self.p = {key: self.get_parameter(key).value for key in defaults}
         if self.p["localization_mode"] not in ("laser", "depth"):
             raise ValueError("localization_mode must be laser or depth")
+        if self.p.get("final_project", False) and (not self.p["retained_search"] or self.p["localization_mode"] != "depth"):
+            raise ValueError("final_project requires retained_search and depth localization")
         self.bridge = CvBridge()
         self.images, self.scans, self.infos, self.odoms = (deque(maxlen=n) for n in (8, 80, 80, 150))
         self.imus = deque(maxlen=200)
@@ -115,13 +130,21 @@ class LocateAnythingNode(Node):
         self.result_pub = self.create_publisher(SemanticQueryResult, self.p["output_topic"], 5)
         self.create_subscription(SemanticQueryResult, "/semantic_navigation/reached_target",
                                  self._reached_target_cb, latched)
-        self.create_subscription(String, self.p["command_topic"], self._command_cb, 5)
+        if self.p["retained_search"]:
+            self.query_ack_pub = self.create_publisher(String, "/locateanything/query_ack", 10)
+            self.retained_seen = set()
+            self.create_subscription(String, "/locateanything/retained_query", self._retained_command_cb, 10)
+        else:
+            self.create_subscription(String, self.p["command_topic"], self._command_cb, 5)
         self.create_subscription(String, "/locateanything/observation_capture", self._observation_capture_cb, 10)
-        self.create_subscription(String, "/user_command", self._capture_user_command_cb, 10)
+        self.capture_event_pub=self.create_publisher(String, '/locateanything/observation_capture_event', 10)
+        if not self.p["retained_search"]:
+            self.create_subscription(String, "/user_command", self._capture_user_command_cb, 10)
         self.create_subscription(Bool, "/exploration_enabled", self._capture_enabled_cb, 10)
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
-        self.memory = Memory(max_views=self.p["memory_max_views"],
+        self.memory = Memory(temporal_memory=TemporalMemory() if self.p.get("final_project", False) else None,
+                             max_views=self.p["memory_max_views"],
                              max_age_sec=self.p["memory_max_age_sec"],
                              class_labels=self.p["memory_classes"],
                              confirm_classes=self.p["localization_mode"] == "depth",
@@ -145,6 +168,9 @@ class LocateAnythingNode(Node):
         self.create_timer(0.1, self._tick)
         self.create_timer(1.0, self._republish_debug)
         self.create_timer(1.0, self._memory_heartbeat)
+        if self.p.get("final_project", False):
+            self._init_final_memory()
+            self._init_final_query()
         self._status("loading_model")
 
     def _start_worker(self):
@@ -169,21 +195,44 @@ class LocateAnythingNode(Node):
         summary["epoch"] = self.epoch
         summary["publish_stamp_ns"] = self.get_clock().now().nanoseconds
         summary["map_projection"] = projection
-        for track in summary.get("pending_landmarks", []):
-            source = retained_framing_source(self.memory, track, self.epoch, summary["publish_stamp_ns"])
+        summary['capture_tf_probe']=self._capture_tf_probe()
+        framing_tracks = list(summary.get("pending_landmarks", []))
+        if self.p.get("final_project", False):
+            framing_tracks.extend(summary.get("landmarks", []))
+        for track in framing_tracks:
+            source = retained_framing_source(self.memory, track, self.epoch, summary["publish_stamp_ns"],
+                allow_confirmed=self.p.get("final_project", False))
             if source is not None:
                 track["framing_source"] = source
         pending = sum(1 for view, _ in self.catalog_queue if view in self.memory.views)
         busy = bool(self.future is not None and self.job and self.job.get("kind") == "catalog")
+        busy = busy or bool(getattr(self,"_final_catalog_wait",None))
         summary["catalog_pending"] = pending + int(busy)
         summary["catalog_idle"] = not pending and not busy
         hints = getattr(self, "observation_hints", None)
         summary["observation_hints"] = hints.serialize(self.get_clock().now().nanoseconds) if hints else []
         summary["observation_hints_capacity_rejections"] = hints.rejected_capacity if hints else 0
+        if self.p.get("final_project", False):
+            try:
+                summary["semantic_snapshot"] = asdict(self._final_snapshot())
+                summary["association_sources"] = self._final_association_sources()
+                summary['semantic_robot_pose_stamp_ns']=stamp_ns(self.odoms[-1])
+            except (ValueError, tf2_ros.TransformException) as exc:
+                summary["semantic_snapshot_error"] = str(exc)
+                if isinstance(exc, EvidenceUnavailable):
+                    summary["semantic_snapshot_unavailable"] = exc.evidence.to_dict()
         msg.data = json.dumps(summary, allow_nan=False)
         self.memory_pub.publish(msg)
         if self.p["evidence_dir"]:
             (Path(self.p["evidence_dir"]) / "memory_latest.json").write_text(msg.data)
+            if self.p.get("final_project", False):
+                temporal = self.memory.temporal_memory
+                if temporal.version != getattr(self, "_temporal_saved_version", -1):
+                    archive = Path(self.p["evidence_dir"]) / "temporal_memory_latest.json"
+                    temporary = archive.with_suffix(".tmp")
+                    temporary.write_text(json.dumps(temporal.snapshot(), allow_nan=False))
+                    temporary.replace(archive)
+                    self._temporal_saved_version = temporal.version
         markers = MarkerArray()
         clear = Marker()
         clear.action = Marker.DELETEALL
@@ -211,21 +260,46 @@ class LocateAnythingNode(Node):
             self._publish_memory()
 
     def _current_projection(self, source_frame):
+        # Humble lookup_transform defaults to zero timeout. Never wait inside
+        # this single-threaded callback: the next timer lets /tf execute.
         now = self.get_clock().now().nanoseconds
-        current = self.tf_buffer.lookup_transform(self.p["output_frame"], source_frame, Time())
-        if stamp_ns(current) > now:
-            current = self.tf_buffer.lookup_transform(
-                self.p["output_frame"], source_frame, Time(nanoseconds=now))
-            if stamp_ns(current) != now:
-                raise ValueError("current map-to-odom transform did not match requested clock time")
-        if not 0 < stamp_ns(current) <= now or (now-stamp_ns(current))/1e9 > self.p["sensor_max_age_sec"]:
-            raise ValueError("current map-to-odom transform is stale or future-dated")
-        if current.header.frame_id != self.p["output_frame"] or current.child_frame_id != source_frame:
-            raise ValueError("current map-to-odom transform frames do not match")
+        target = self.p["output_frame"]
+        prior = getattr(self, "_projection_last_success", {}).get((target, source_frame))
+        latest = prior[1] if prior else 0
+        requested = 0
+        def unavailable(category, reason):
+            raise EvidenceUnavailable(TransformAvailability(category, target, source_frame,
+                requested, latest, now, self.epoch, reason))
+        if now < self.last_clock_ns or (prior and prior[0] != self.epoch):
+            unavailable('EPOCH_RESET', 'clock or map epoch changed')
+        try:
+            current = self.tf_buffer.lookup_transform(target, source_frame, Time())
+            latest = stamp_ns(current)
+            if latest > now:
+                requested = now
+                current = self.tf_buffer.lookup_transform(target, source_frame, Time(nanoseconds=now))
+                if stamp_ns(current) != now:
+                    unavailable('TF_PROTOCOL', 'interpolated projection timestamp differs from request')
+        except tf2_ros.ExtrapolationException as exc:
+            unavailable('TF_EXTRAPOLATION' if prior else 'MISSING_TF_PUBLISHER', str(exc))
+        except (tf2_ros.LookupException, tf2_ros.ConnectivityException) as exc:
+            unavailable('TF_TEMPORARILY_MISSING' if prior else 'MISSING_TF_PUBLISHER', str(exc))
+        if not 0 < stamp_ns(current) <= now:
+            unavailable('TF_PROTOCOL', 'nonpositive or future projection timestamp')
+        if (now-stamp_ns(current))/1e9 > self.p["sensor_max_age_sec"]:
+            unavailable('TF_STALE' if prior else 'MISSING_TF_PUBLISHER', 'projection exceeds sensor age')
+        if current.header.frame_id != target or current.child_frame_id != source_frame:
+            unavailable('WRONG_FRAME', 'projection frame pair differs from request')
         geometry = tf_geometry(current)
         if not all(math.isfinite(v) for v in geometry.translation.as_dict().values()):
-            raise ValueError("current map-to-odom translation is not finite")
-        transform_point(geometry, Vector3(0., 0., 0.))  # Validate its quaternion.
+            unavailable('MALFORMED_TRANSFORM', 'nonfinite translation')
+        try:
+            transform_point(geometry, Vector3(0., 0., 0.))
+        except ValueError as exc:
+            unavailable('MALFORMED_TRANSFORM', str(exc))
+        if not hasattr(self, '_projection_last_success'):
+            self._projection_last_success = {}
+        self._projection_last_success[(target, source_frame)] = (self.epoch, stamp_ns(current))
         return current
 
     def _refresh_positions(self):
@@ -304,6 +378,39 @@ class LocateAnythingNode(Node):
         self._status("navigation_context_updated", object_id=object_id, request_id=request_id,
                      epoch=epoch, reason="Nav2 succeeded for this selection")
 
+    def _retained_command_cb(self, msg):
+        try:
+            message = json.loads(msg.data)
+            token = message.get("token")
+            if (message.get("v") != 1 or not isinstance(token, str)
+                    or not 1 <= len(token) <= 160):
+                return
+            if message.get("action") == "cancel":
+                self.retained_seen.add(token)
+                if self.pending and self.pending.get("retained_token") == token:
+                    self.pending = None
+                    self.generation += 1
+                return
+            if message.get("action") != "query" or not isinstance(message.get("command"), str):
+                return
+            self.query_ack_pub.publish(String(data=token))
+            if token in self.retained_seen:
+                return  # Same-token resend is an acknowledgment, never another query.
+            self.retained_seen.add(token)
+            # Bound history without forgetting active ownership within this session.
+            if len(self.retained_seen) > 4096:
+                self._status("worker_error", reason="retained request history capacity exhausted; restart session")
+                return
+            if self.p.get("final_project", False):
+                self._next_task_spec = task_from_dict(message["task"])
+                self._next_verify_entity = message.get("verify_entity_id")
+                if self._next_task_spec.original_text != message["command"]:
+                    raise ValueError("TaskSpec original text mismatch")
+            self._next_retained_token = token
+            self._command_cb(String(data=message["command"]))
+        except (ValueError, TypeError, AttributeError, KeyError):
+            return
+
     def _command_cb(self, msg):
         raw = msg.data.strip()
         if not raw:
@@ -314,6 +421,11 @@ class LocateAnythingNode(Node):
                         "stamp_ns": self.get_clock().now().nanoseconds, "query_pose": None,
                         "robot_moved": False, "views": None, "fallback_views": deque(),
                         "gallery_attempted": False, "candidates": [], "errors": []}
+        if self.p.get("retained_search", False):
+            self.pending["retained_token"] = self._next_retained_token
+        if self.p.get("final_project", False):
+            self.pending["task_spec"] = self._next_task_spec
+            self.pending["verify_entity_id"] = self._next_verify_entity
         self.debug_image = None
         marker = Marker()
         marker.header.frame_id = self.p["output_frame"]
@@ -328,10 +440,19 @@ class LocateAnythingNode(Node):
         request = self.pending
         if request is None:
             return
+        if self.p.get("final_project", False):
+            if isinstance(reason,EvidenceUnavailable):
+                return self._final_reply("EVIDENCE_UNAVAILABLE",str(reason),unavailable=reason.evidence)
+            return self._final_reply("ERROR", str(reason))
         out = SemanticQueryResult()
         out.success, out.query_text = False, request["command"]
         out.header.frame_id = out.frame_id = self.p["output_frame"]
-        out.status_message = reason
+        code = ("no_target" if isinstance(reason, SearchMiss) else
+                "unsupported" if isinstance(reason, UnsupportedSearch) else "error")
+        reason = str(reason)
+        out.status_message = (metadata(request["retained_token"], code, reason,
+                                       retry=request.get("retry_evidence") if code == "no_target" else None)
+                              if request.get("retained_token") else reason)
         self.result_pub.publish(out)
         self._status("failed", request_id=request["id"], command=request["command"], reason=reason)
         self.pending = None
@@ -356,6 +477,8 @@ class LocateAnythingNode(Node):
                     buf.clear()
             self.stationary_since = None
             self.epoch += 1
+            if self.p.get("retained_search", False):
+                self._status("memory_reset", reason="simulation clock rollback invalidated search evidence")
             self._reset_observation_capture()
             if getattr(self, "observation_hints", None) is not None:
                 self.observation_hints.clear(self.epoch)
@@ -368,7 +491,7 @@ class LocateAnythingNode(Node):
             try:
                 self._check_query_deadline()
             except ValueError as exc:
-                self._fail(str(exc))
+                self._fail(exc)
         if self.future is not None and self.future.done():
             future, job = self.future, self.job
             self.future = None
@@ -386,10 +509,13 @@ class LocateAnythingNode(Node):
                             self._gallery_result(job, response)
                         else:
                             self._query_result(job, response)
+            except AppearancePending:
+                self._final_catalog_wait=(job,response)
             except Exception as exc:
                 if self.worker is not None and self.worker.process.poll() is not None:
                     self.worker_ready = False
                     self.worker_error = "model worker stopped: " + str(exc)
+                    self._status("worker_error", reason=self.worker_error)
                     self._fail(self.worker_error)
                 if job["kind"] == "startup":
                     self.worker_error = str(exc)
@@ -397,13 +523,16 @@ class LocateAnythingNode(Node):
                 elif job["kind"] == "gallery" and self.pending and job["request_id"] == self.pending["id"]:
                     self._status("gallery_rejected", request_id=job["request_id"],
                                  reason=str(exc), answer=response.get("answer", ""))
-                    self._fail("remembered-instance gallery did not yield one reliable target: " + str(exc))
+                    self._fail(exc if isinstance(exc, (SearchMiss, UnsupportedSearch)) else
+                               "remembered-instance gallery did not yield one reliable target: " + str(exc))
                 elif job["kind"] == "query" and self.pending and job["request_id"] == self.pending["id"]:
                     self.pending["errors"].append(str(exc))
                     self._status("query_view_rejected", request_id=job["request_id"],
                                  view_id=job["view"].view_id if job.get("view") else "gallery", reason=str(exc),
                                  answer=response.get("answer", ""))
                 else:
+                    if job["kind"] == "catalog" and self.p.get("retained_search", False):
+                        self._status("perception_error", reason="catalog output/protocol failure: " + str(exc))
                     self._status("observation_rejected", reason=str(exc),
                                  answer=response.get("answer", ""),
                                  supplemental_inventory=response.get("supplemental_inventory", []),
@@ -413,13 +542,27 @@ class LocateAnythingNode(Node):
                     # A rejected/evicted final observation still drains the
                     # queue; do not leave the latched summary stuck at busy.
                     self._publish_memory()
+        waiting=getattr(self,'_final_catalog_wait',None)
+        if waiting is not None:
+            job,response=waiting
+            if job['epoch']!=self.epoch:
+                self._final_catalog_wait=None
+                return
+            try:
+                self._catalog_result(job,response)
+            except AppearancePending:
+                return
+            except Exception as exc:
+                self._status('perception_error',reason='appearance admission failed: '+str(exc))
+            self._final_catalog_wait=None
+            self._publish_memory()
         if self.future is not None or not self.worker_ready:
             return
         if self.pending:
             try:
                 self._step_query()
             except (ValueError, tf2_ros.TransformException) as exc:
-                self._fail(str(exc))
+                self._fail(exc)
             return
         # Process every admitted image before capturing another. Otherwise a
         # full evidence pool can evict its unprocessed view while inference
@@ -435,7 +578,7 @@ class LocateAnythingNode(Node):
                 self._publish_memory()
 
     def _catalog_slot_available(self):
-        return self.future is None and not self.catalog_queue
+        return self.future is None and not self.catalog_queue and not getattr(self,'_final_catalog_wait',None)
 
     def _observe(self):
         if self.pending is not None or not self._catalog_slot_available():
@@ -447,6 +590,7 @@ class LocateAnythingNode(Node):
         self.last_capture_wall = time.monotonic()
         try:
             snapshot = self._capture()
+            self._mark_capture_ready()
             x, y, yaw = snapshot["odom_pose"]
             image_ns = stamp_ns(snapshot["image"])
             retry_empty = bool(self.memory.views) and not self.memory.landmarks and (
@@ -462,15 +606,25 @@ class LocateAnythingNode(Node):
                              odom_pose=list(view.payload["odom_pose"]),
                              image_stamp_ns=stamp_ns(view.payload["image"]))
         except (ValueError, tf2_ros.TransformException, CvBridgeError, cv2.error) as exc:
+            self.capture_health_failed = True
             # A missing/misaligned sensor should be visible to the operator,
             # while retaining valid historical memory during sensor startup.
             if time.monotonic() - getattr(self, "last_capture_error_wall", 0.) > 10.:
                 self.last_capture_error_wall = time.monotonic()
                 self._status("observation_waiting", reason=str(exc))
 
+    def _mark_capture_ready(self):
+        # All acquisition paths (inventory, dedicated observation, paused query)
+        # clear the same health latch even when no novel memory view is stored.
+        if self.p.get("retained_search", False) and getattr(self, "capture_health_failed", False):
+            self.capture_health_failed = False
+            self._status("observation_ready", reason="synchronized capture recovered")
+
     def _reset_observation_capture(self):
         self.capture_request = None
         self.capture_requests_seen = {}
+        self._capture_tf_task_failure = None
+        self.capture_event_reasons = set()
         self.capture_requests_consumed = set()
         self.capture_enabled = True
         self.capture_command_cutoff_ns = -1
@@ -496,7 +650,7 @@ class LocateAnythingNode(Node):
         try:
             request = json.loads(msg.data)
             fields = {"epoch", "request_id", "track_id", "succeeded_stamp_ns", "expires_stamp_ns"}
-            if not isinstance(request, dict) or set(request) != fields:
+            if not isinstance(request, dict) or set(request) not in (fields,fields|{'owner'}):
                 return
             for key in ("epoch", "succeeded_stamp_ns", "expires_stamp_ns"):
                 if type(request[key]) is not int:
@@ -509,20 +663,53 @@ class LocateAnythingNode(Node):
                     or expires-succeeded != 5_000_000_000
                     or succeeded <= getattr(self, "capture_command_cutoff_ns", -1)):
                 return
+            if (self.p.get('final_project') and (getattr(self,'final_search_context',None) is not None
+                    or request.get('owner') is not None
+                    or getattr(self.memory.landmarks.get(request['track_id']),'confirmed',False))
+                    and not self._capture_owner_valid(request)):
+                self._capture_event(request, 'rejected', self._capture_owner_error(request) or 'invalid_capture_owner')
+                return
             seen = self.capture_requests_seen
             key = request["request_id"]
             if key in self.capture_requests_consumed or (key in seen and seen[key] != request):
+                self._capture_event(request, 'rejected', 'consumed_or_mutated_request')
                 return
-            if key not in seen and len(seen) >= 8:
+            scope=lambda r: tuple((r.get('owner') or {}).get(k) for k in ('task_id','task_revision'))
+            task_count=sum(scope(old)==scope(request) for old in seen.values())
+            if key not in seen and (task_count >= 8 or len(seen) >= 4096):
+                self._capture_event(request, 'rejected', 'request_ledger_limit')
                 return
             seen[key] = dict(request)
             self.capture_request = request
+            self._capture_event(request, 'requested', 'navigation_succeeded')
         except (TypeError, ValueError):
             return
 
-    def _capture_source_positions(self, track_id, now):
+    def _capture_owner_valid(self, request):
+        from .observation_owner import owner_error
+        return owner_error(request, self.final_search_context, self.epoch) is None
+
+    def _capture_owner_error(self, request):
+        from .observation_owner import owner_error
+        return owner_error(request, self.final_search_context, self.epoch)
+
+    def _capture_source_positions(self, track_id, now, request=None):
+        if self.p.get("final_project") and track_id.startswith("semantic:"):
+            ctx = self.final_search_context
+            if ctx and track_id == f"semantic:{ctx['task_id']}:{ctx['task_revision']}":
+                # Re-exposure is distinct from class-vote independence. Planner
+                # excludes only admitted, scoped, unexpired views by heading.
+                return [(-1e6, -1e6)] if request and self._capture_owner_valid(request) else []
+            return []
         obj = self.memory.landmarks.get(track_id)
-        if obj is not None and not obj.confirmed and not obj.conflicted:
+        if obj is None and self.memory.temporal_memory is not None:
+            entity=self.memory.temporal_memory._resolve(track_id)
+            if entity is not None:
+                obj=next((self.memory.landmarks[a] for a in entity.aliases if a in self.memory.landmarks),None)
+        owned=bool(request and self.p.get('final_project') and self._capture_owner_valid(request))
+        if owned and request['owner']['purpose'] in ('arrival','inspect'):
+            return [(-1e6,-1e6)]  # fresh current view, not a new class-confirmation vote
+        if obj is not None and (not obj.confirmed or owned) and not obj.conflicted:
             return [(view.x, view.y) for view in self.memory.views if view.view_id in obj.view_ids]
         hints = getattr(self, "observation_hints", None)
         if hints is not None:
@@ -531,50 +718,88 @@ class LocateAnythingNode(Node):
                     return [tuple(hint["source_pose"][:2])]
         return []
 
+    def _capture_event(self, request, outcome, reason, **fields):
+        """One reason per request, fixed deadline; also consumed by planner ledger."""
+        key=(request.get('request_id'),outcome,reason)
+        reasons=getattr(self,'capture_event_reasons',None)
+        if reasons is None:
+            self.capture_event_reasons=reasons=set()
+        if key in reasons:
+            return
+        reasons.add(key)
+        event=dict(request_id=request.get('request_id'),track_id=request.get('track_id'),
+            owner=request.get('owner'),epoch=request.get('epoch'),
+            succeeded_stamp_ns=request.get('succeeded_stamp_ns'),
+            expires_stamp_ns=request.get('expires_stamp_ns'),
+            event_stamp_ns=self.get_clock().now().nanoseconds,
+            capture_outcome=outcome,reason=reason,**fields)
+        self._status('observation_capture_'+outcome, **event)
+        publisher=getattr(self,'capture_event_pub',None)
+        if publisher:
+            publisher.publish(String(data=json.dumps(event,allow_nan=False)))
+
     def _observe_dedicated(self):
         request = getattr(self, "capture_request", None)
         if request is None:
             return False
         now = self.get_clock().now().nanoseconds
-        if (request["epoch"] != self.epoch or now < self.last_clock_ns
-                or now >= request["expires_stamp_ns"] or not self.capture_enabled):
-            self.capture_request = None
+        reason=('window_timeout' if now>=request['expires_stamp_ns'] else
+                'epoch_changed' if request['epoch']!=self.epoch or now<self.last_clock_ns else
+                'owner_disabled' if not self.capture_enabled else None)
+        if reason:
+            self._capture_event(request, 'timeout' if reason=='window_timeout' else 'rejected', reason)
+            self.capture_requests_consumed.add(request['request_id'])
+            self.capture_request=None
             return False
-        sources = self._capture_source_positions(request["track_id"], now)
+        if request.get('owner') and not self._capture_owner_valid(request):
+            self._capture_event(request,'rejected',self._capture_owner_error(request) or 'invalid_capture_owner')
+            self.capture_requests_consumed.add(request['request_id'])
+            self.capture_request=None
+            return False
+        sources=self._capture_source_positions(request['track_id'],now,request)
         if not sources:
-            self.capture_request = None
+            self._capture_event(request,'rejected','no_authorized_capture_source')
+            self.capture_request=None
             return False
-        stationary = self.stationary_since
-        earliest = max(now if stationary is None else stationary,
-                       request["succeeded_stamp_ns"]) + int(self.p["stationary_seconds"]*1e9)
-        if stationary is None or now < earliest:
+        stationary=self.stationary_since
+        earliest=max(now if stationary is None else stationary,request['succeeded_stamp_ns'])+int(self.p['stationary_seconds']*1e9)
+        if stationary is None or now<earliest:
+            self._capture_event(request,'skipped','not_stationary')
             return True
         try:
-            snapshot = self._capture()
-            after_capture = self.get_clock().now().nanoseconds
-            if after_capture < now or after_capture >= request["expires_stamp_ns"]:
-                self.capture_request = None
+            snapshot=self._capture()
+            self._mark_capture_ready()
+            after=self.get_clock().now().nanoseconds
+            if after<now or after>=request['expires_stamp_ns']:
+                self._capture_event(request,'timeout','window_timeout')
+                self.capture_requests_consumed.add(request['request_id'])
+                self.capture_request=None
                 return True
-            ns = stamp_ns(snapshot["image"])
-            x, y, yaw = snapshot["odom_pose"]
-            if (ns < earliest or ns <= max((view.stamp_ns for view in self.memory.views), default=-1)
-                    or any(math.dist((x, y), source) < .25 for source in sources)):
+            ns=stamp_ns(snapshot['image']); x,y,yaw=snapshot['odom_pose']
+            if ns<earliest or ns<=max((v.stamp_ns for v in self.memory.views),default=-1):
+                self._capture_event(request,'skipped','old_exposure',image_stamp_ns=ns)
                 return True
-            if "depth_m" not in snapshot:
-                raise ValueError("active observation requires synchronized depth")
-            snapshot["metadata"]["observation_capture"] = dict(request)
-            view = self.memory.add_view(snapshot, ns, x, y, yaw, dedicated_capture=True)
-            self.capture_requests_consumed.add(request["request_id"])
-            self.capture_request = None
+            if any(math.dist((x,y),source)<.25 for source in sources):
+                self._capture_event(request,'skipped','legacy_independent_view_baseline',image_stamp_ns=ns)
+                return True
+            if 'depth_m' not in snapshot:
+                self._capture_event(request,'skipped','missing_depth')
+                return True
+            snapshot['metadata']['observation_capture']=dict(request)
+            view=self.memory.add_view(snapshot,ns,x,y,yaw,dedicated_capture=True)
+            self.capture_requests_consumed.add(request['request_id'])
+            self.capture_request=None
             self._save_view(view)
-            self.catalog_queue.append((view, None))
+            self.catalog_queue.append((view,None))
             self._publish_memory()
-            self._status("observation_capture_stored", **request, view_id=view.view_id,
-                         image_stamp_ns=ns, odom_pose=list(snapshot["odom_pose"]))
-        except (ValueError, tf2_ros.TransformException, CvBridgeError, cv2.error):
-            # Retry sensor acquisition only within the same five-second window.
-            # A successfully stored exposure is consumed before any publication.
-            pass
+            self._capture_event(request,'stored','fresh_post_arrival_rgbd',view_id=view.view_id,
+                image_stamp_ns=ns,odom_pose=list(snapshot['odom_pose']))
+        except EvidenceUnavailable as exc:
+            # This request's five-second window is the only local retry owner.
+            # No task recovery episode or deadline is opened/reset here.
+            self._capture_event(request,'skipped','typed_tf_unavailable',unavailable=exc.evidence.to_dict())
+        except (ValueError,tf2_ros.TransformException,CvBridgeError,cv2.error) as exc:
+            self._capture_event(request,'skipped','sensor_unavailable',detail=str(exc))
         return True
 
     def _save_view(self, view):
@@ -586,6 +811,9 @@ class LocateAnythingNode(Node):
             snapshot = view.payload
             scan = snapshot["scan"]
             record = {"stamp_ns": view.stamp_ns, "odom_pose": list(snapshot["odom_pose"]),
+                      "observation_capture": snapshot.get('metadata',{}).get('observation_capture'),
+                      "final_search_context": snapshot.get('final_search_context'),
+                      "rgb_file": view.view_id+'_source.png', "depth_file": view.view_id+'_depth.npy',
                       "robot_tilt_deg": snapshot["metadata"].get("robot_tilt_deg"),
                       "calibration": vars(snapshot["calibration"]),
                       "ranges": [float(v) if math.isfinite(v) else None for v in scan.ranges],
@@ -619,6 +847,82 @@ class LocateAnythingNode(Node):
         if tilt > math.radians(self.p["max_robot_tilt_deg"]):
             raise ValueError("robot tilted; cannot localize objects with a planar laser model")
         return math.degrees(tilt)
+
+    def _capture_lookup(self, target, source, ns, purpose, *, fixed_frame='', target_ns=0):
+        """Exact-time lookup; a latest lookup diagnoses availability only."""
+        now=self.get_clock().now().nanoseconds
+        known=getattr(self,'_capture_tf_success',{})
+        key=(target,source,fixed_frame)
+        prior=known.get(key)
+        latest=prior[1] if prior else 0
+        def fail(category,reason):
+            evidence=TransformAvailability(category,target,source,ns,latest,now,self.epoch,
+                reason,purpose,fixed_frame,target_ns)
+            self._capture_tf_failure=evidence
+            self._status('capture_tf_unavailable',evidence=evidence.to_dict())
+            raise EvidenceUnavailable(evidence)
+        if now<self.last_clock_ns or (prior and prior[0]!=self.epoch):
+            fail('EPOCH_RESET','image-time transform belongs to another epoch')
+        if not target or not source or ns<=0 or ns>now or (target_ns and target_ns>now):
+            fail('TF_PROTOCOL','invalid exact-time frame/stamp request')
+        def lookup(stamp, target_stamp):
+            if fixed_frame:
+                return self.tf_buffer.lookup_transform_full(target_frame=target,
+                    target_time=Time(nanoseconds=target_stamp),source_frame=source,
+                    source_time=Time(nanoseconds=stamp),fixed_frame=fixed_frame)
+            return self.tf_buffer.lookup_transform(target,source,Time(nanoseconds=stamp))
+        try:
+            value=lookup(ns,target_ns)
+        except (tf2_ros.ExtrapolationException,tf2_ros.LookupException,tf2_ros.ConnectivityException) as exc:
+            # A successful diagnostic latest lookup proves the frame chain but
+            # is NEVER used to localize this image or substitute for exact TF.
+            chain_known=bool(prior)
+            try:
+                diagnostic=lookup(0,0)
+                latest=stamp_ns(diagnostic)
+                if fixed_frame:
+                    # Full lookup's header time describes the target chain,
+                    # not the last available source-camera transform.
+                    latest=stamp_ns(self.tf_buffer.lookup_transform(
+                        fixed_frame,source,Time()))
+                chain_known=diagnostic.header.frame_id==target and diagnostic.child_frame_id==source
+            except tf2_ros.TransformException:
+                pass
+            category=('TF_EXTRAPOLATION' if isinstance(exc,tf2_ros.ExtrapolationException)
+                      else 'TF_TEMPORARILY_MISSING') if chain_known else 'MISSING_TF_PUBLISHER'
+            fail(category,str(exc))
+        if value.header.frame_id!=target or value.child_frame_id!=source:
+            fail('WRONG_FRAME','exact lookup returned a different frame pair')
+        expected=target_ns if fixed_frame else ns
+        # Static transforms carry stamp zero; dynamic transforms must be exact.
+        if stamp_ns(value) not in (0,expected):
+            fail('TF_PROTOCOL','exact transform timestamp differs from requested exposure')
+        try:
+            transform_point(tf_geometry(value),Vector3(0.,0.,0.))
+        except ValueError as exc:
+            fail('MALFORMED_TRANSFORM',str(exc))
+        if not hasattr(self,'_capture_tf_success'):
+            self._capture_tf_success={}
+        self._capture_tf_success[key]=(self.epoch,stamp_ns(value))
+        return value
+
+    def _capture_tf_probe(self):
+        evidence=(getattr(self,'_capture_tf_task_failure',None) or
+                  getattr(self,'_capture_tf_failure',None))
+        if evidence is None:
+            return None
+        result=dict(evidence=evidence.to_dict(),available=False,
+                    probe_stamp_ns=self.get_clock().now().nanoseconds)
+        if evidence.map_epoch!=self.epoch or not evidence.recoverable:
+            return result
+        try:
+            self._capture_lookup(evidence.target_frame,evidence.source_frame,
+                evidence.requested_stamp_ns,evidence.purpose,
+                fixed_frame=evidence.fixed_frame,target_ns=evidence.target_stamp_ns)
+            result['available']=True
+        except EvidenceUnavailable as exc:
+            result['failure']=exc.evidence.to_dict()
+        return result
 
     def _capture(self):
         if not all((self.images, self.scans, self.infos, self.odoms)):
@@ -654,16 +958,14 @@ class LocateAnythingNode(Node):
         # Express its camera ray in the laser frame at the LASER timestamp;
         # a same-time rigid transform loses rotation between these samples.
         odom_frame = odom.header.frame_id
-        camera_to_scan = tf_geometry(self.tf_buffer.lookup_transform_full(
-            target_frame=scan.header.frame_id, target_time=Time.from_msg(scan.header.stamp),
-            source_frame=optical, source_time=Time.from_msg(image.header.stamp),
-            fixed_frame=odom_frame))
-        scan_to_map = tf_geometry(self.tf_buffer.lookup_transform(
-            self.p["output_frame"], scan.header.frame_id, Time.from_msg(scan.header.stamp)))
+        camera_to_scan = tf_geometry(self._capture_lookup(scan.header.frame_id,optical,ns,
+            'capture_camera_to_scan',fixed_frame=odom_frame,target_ns=stamp_ns(scan)))
+        scan_to_map = tf_geometry(self._capture_lookup(
+            self.p["output_frame"], scan.header.frame_id, stamp_ns(scan), 'capture_scan_to_map'))
         # Store odom coordinates too. Current map->odom corrects old views after
         # SLAM adjusts the map, without attaching today's laser to an old image.
-        scan_to_odom = tf_geometry(self.tf_buffer.lookup_transform(
-            odom_frame, scan.header.frame_id, Time.from_msg(scan.header.stamp)))
+        scan_to_odom = tf_geometry(self._capture_lookup(
+            odom_frame, scan.header.frame_id, stamp_ns(scan), 'capture_scan_to_odom'))
         bgr = self.bridge.imgmsg_to_cv2(image, "bgr8")
         ok, encoded = cv2.imencode(".png", bgr)
         if not ok:
@@ -697,10 +999,14 @@ class LocateAnythingNode(Node):
                 raise ValueError("aligned depth localization requires rectified pinhole images")
             snapshot["depth_m"] = depth_in_metres(
                 self.bridge.imgmsg_to_cv2(depth_msg, "passthrough"), depth_msg.encoding)
-            snapshot["camera_to_odom"] = tf_geometry(self.tf_buffer.lookup_transform(
-                odom_frame, optical, Time.from_msg(image.header.stamp)))
+            snapshot["camera_to_odom"] = tf_geometry(self._capture_lookup(
+                odom_frame, optical, ns, 'capture_camera_to_odom'))
             snapshot["metadata"].update(depth_stamp_ns=stamp_ns(depth_msg),
                                           localization_source="aligned_depth")
+        if self.p.get('final_project'):
+            from copy import deepcopy
+            snapshot['final_search_context']=deepcopy(self.final_search_context)
+            snapshot['final_map_projection']=tf_geometry(self._current_projection(odom_frame))
         return snapshot
 
     def _localize(self, view, box, projection=None):
@@ -815,6 +1121,23 @@ class LocateAnythingNode(Node):
             accepted, ambiguous = filter_ambiguous_inventory(
                 inventory["observations"], geometries=geometries)
         depth_resolved = sorted(initially_ambiguous - {item["index"] for item in ambiguous})
+        if self.p.get("final_project", False):
+            waiting=False
+            # Prepare the complete frame before admitting any detection. A
+            # pending descriptor cannot cause partial repeated frame updates.
+            for detection in accepted:
+                try:
+                    box=detection['box']
+                    validate_localizable_box(box,image.width,image.height)
+                    point,geometry=localized.get(tuple(box)) or self._localize(view,box)
+                    self._final_evidence(view,box,geometry)
+                except AppearancePending:
+                    waiting=True
+                except (ValueError,tf2_ros.TransformException):
+                    continue  # The normal admission path records this reason.
+            if waiting:
+                raise AppearancePending()
+            self._final_before_catalog(view)
         added, rejected, observations = [], [item["reason"] for item in ambiguous], []
         observation_hints = []
         class_hints = self._record_class_hints(view, ambiguous, localized, ambiguous_depth)
@@ -829,7 +1152,8 @@ class LocateAnythingNode(Node):
                 obj = self.memory.remember(view, label, box, point.x, point.y,
                                            support_points=geometry.get("support_points"),
                                            class_evidence_complete=class_complete,
-                                           identity_depth=self._identity_depth_proof(view, box, geometry))
+                                           identity_depth=self._identity_depth_proof(view, box, geometry),
+                                           temporal_evidence=self._final_evidence(view, box, geometry) if self.p.get("final_project", False) else None)
                 added.append(obj.object_id)
                 observations.append({"label": label, "box": box,
                                      "map_point": point.as_dict(), **geometry,
@@ -843,10 +1167,21 @@ class LocateAnythingNode(Node):
                     observation_hints.append(hint_id)
             except (ValueError, tf2_ros.TransformException) as exc:
                 rejected.append(str(exc))
+                # Occluded/clipped boxes and ambiguous surfaces remain ordinary
+                # incomplete evidence. A broken measurement channel is separate.
+                sensor_failure = isinstance(exc, tf2_ros.TransformException) or str(exc).startswith((
+                    "insufficient valid depth", "RGB and aligned depth", "depth-mode observation",
+                    "depth image", "depth must", "current map-to-odom"))
+                if sensor_failure and self.p.get("retained_search", False):
+                    self._status("perception_error", reason="catalog localization failure: " + str(exc))
         hints = getattr(self, "observation_hints", None)
         if hints is not None:
             hints.reconcile(list(self.memory.landmarks.values()), view.view_id,
                             view.payload["odom_pose"], view.stamp_ns)
+        if self.p.get("final_project", False):
+            self.memory.finalize_temporal_view(view)
+            self._final_association_consumption(view)
+            self._final_perception_complete(view)
         self._status("memory_updated", view_id=view.view_id, label=job["label"],
                      categories=job.get("categories"),
                      unreported_labels=inventory.get("unreported_labels", []),
@@ -985,6 +1320,17 @@ class LocateAnythingNode(Node):
             raise ValueError("malformed model output: " + ",".join(parsed["errors"]))
         boxes = parsed["pixel_boxes"]
         if not boxes:
+            if self.pending.get("retained_token"):
+                if self.pending.get("capture_error"):
+                    raise ValueError("no gallery match while fresh sensor capture failed: " + self.pending["capture_error"])
+                requested = described_class(self.pending["command"], self.p["memory_classes"])
+                if any(o.conflicted and (requested is None or o.label == requested
+                                           or requested in o.seen_known_labels)
+                       for o in self.memory.landmarks.values()):
+                    raise ValueError("matching inventory contains conflicting evidence; not target absence")
+                if requested is None:
+                    raise UnsupportedSearch("no match; retained search requires an explicit configured category; novel categories and generic unseen affordances are unsupported")
+                raise SearchMiss("LocateAnything found no matching instance in valid confirmed gallery")
             raise ValueError("LocateAnything found no matching instance")
         candidates = {}
         for box in boxes:
@@ -1163,6 +1509,8 @@ class LocateAnythingNode(Node):
     def _step_query(self):
         self._check_query_deadline()
         request = self.pending
+        if self.p.get("final_project", False):
+            return self._final_step_query()
         if request.get("gallery_attempted"):
             raise ValueError("gallery query ended without a reliable target")
         now = self.get_clock().now().nanoseconds
@@ -1177,9 +1525,11 @@ class LocateAnythingNode(Node):
             self._refresh_positions()
             # A query may retain one new image for later cataloguing, but must
             # not evict another query's still-unprocessed image.
+            capture_error = None
             try:
                 if self._catalog_slot_available():
                     snapshot = self._capture()
+                    self._mark_capture_ready()
                     x, y, yaw = snapshot["odom_pose"]
                     if self.memory.should_capture(x, y, yaw, stamp_ns(snapshot["image"])):
                         view = self.memory.add_view(snapshot, stamp_ns(snapshot["image"]), x, y, yaw)
@@ -1187,8 +1537,9 @@ class LocateAnythingNode(Node):
                         self.catalog_queue.append((view, None))
                         self._publish_memory()
                         views = self.memory.views_for_query(now)
-            except (ValueError, tf2_ros.TransformException, CvBridgeError, cv2.error):
-                pass
+            except (ValueError, tf2_ros.TransformException, CvBridgeError, cv2.error) as exc:
+                capture_error = exc
+            request["capture_error"] = str(capture_error) if capture_error else None
             # Explicit IDs identify a stored instance; ordinary descriptions
             # keep their wording for LocateAnything visual grounding.
             obj = (self.memory.lookup_id(request["command"])
@@ -1203,6 +1554,27 @@ class LocateAnythingNode(Node):
             if not views:
                 raise ValueError("no synchronized visual observation is available")
             requested = described_class(request["command"], self.memory.class_labels)
+            if request.get("retained_token") and not has_spatial_relation(request["command"]):
+                configured = described_class(request["command"], self.p["memory_classes"])
+                # Bind to what this query actually evaluates, before any later
+                # catalog result or memory publication can supply new evidence.
+                if configured is not None:
+                    request["retry_evidence"] = retry_evidence(
+                        dict(self.memory.serialize(), epoch=self.epoch), configured)
+                relevant = [o for o in self.memory.landmarks.values()
+                            if configured is None or o.label == configured or configured in o.seen_known_labels]
+                # Historical alternate labels remain conflict diagnostics;
+                # gallery candidates use the confirmed canonical class only.
+                eligible = [o for o in relevant if o.confirmed and not o.conflicted
+                            and (configured is None or o.label == configured)]
+                if not eligible:
+                    if any(o.conflicted for o in relevant):
+                        raise ValueError("conflicting category evidence; not a target-absence result")
+                    if capture_error is not None:
+                        raise ValueError("current observation unavailable; not target absence: " + str(capture_error))
+                    if configured is None:
+                        raise UnsupportedSearch("retained search requires an explicit configured category; novel categories and generic unseen affordances are unsupported")
+                    raise SearchMiss("no confirmed eligible instance of configured category " + configured)
             relation = memory_relation(request["command"], self.memory.class_labels)
             if relation is not None:
                 self._select_memory_relation(views, relation)
@@ -1324,6 +1696,8 @@ class LocateAnythingNode(Node):
         out.confidence = 1.0  # transport placeholder, NOT a model confidence
         out.status_message = (f"selected from visual memory {view.view_id}; confidence is transport-only; "
                               f"selection_token={self.selection_session}:{self.epoch}:{request['id']}")
+        if request.get("retained_token"):
+            out.status_message = metadata(request["retained_token"], "selected", out.status_message)
         marker = Marker()
         marker.header = out.header
         marker.ns, marker.id, marker.type, marker.action = "locateanything", 0, Marker.SPHERE, Marker.ADD
@@ -1337,6 +1711,8 @@ class LocateAnythingNode(Node):
         # time. Recheck before publishing a successful target or marker.
         self._check_query_deadline()
         self._check_query_motion()
+        if self.p.get("final_project", False):
+            out.status_message = self._final_selection_metadata(request, out.status_message)
         self.marker_pub.publish(marker)
         # Capture and localization both describe the sensor source. Merge their
         # fields first so shared keys cannot abort a successful depth query.
@@ -1377,6 +1753,10 @@ class LocateAnythingNode(Node):
             self.debug_pub.publish(self.debug_image)
 
     def destroy_node(self):
+        if getattr(self,'_final_appearance_pool',None) is not None:
+            self._final_appearance_pool.shutdown(wait=True,cancel_futures=True)
+        if getattr(self, "final_appearance", None) is not None:
+            self.final_appearance.close()
         if self.worker is not None:
             self.worker.close()
         self.pool.shutdown(wait=False, cancel_futures=True)

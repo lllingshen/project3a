@@ -593,7 +593,7 @@ def choose_observation_candidate(map_grid, cost_grid, robot_xy, target_xy,
     start_angle = math.atan2(robot[1] - target[1], robot[0] - target[0])
     capture_separation = ((.25 if dedicated_capture else .6) +
                           (camera.xy_tolerance if camera else .25) + .05)
-    nominal = []
+    nominal, height_nominal = [], []
     for index in range(16):
         angle = start_angle + index * math.tau / 16
         radii = [1., 1.5, 2.]
@@ -604,6 +604,11 @@ def choose_observation_candidate(map_grid, cost_grid, robot_xy, target_xy,
         for radius in radii:
             nominal.append((target[0] + radius * math.cos(angle),
                             target[1] + radius * math.sin(angle)))
+        # A low-mounted camera may need >2 m for a complete measured object.
+        # Keep a fixed 32 extra local samples, checked by unchanged map, cost,
+        # independence and calibrated framing guards. No added action budget.
+        for radius in (2.5, 3.):
+            height_nominal.append((target[0]+radius*math.cos(angle),target[1]+radius*math.sin(angle)))
     seen = set()
     uncertain = []
     partial_clear = []
@@ -682,6 +687,10 @@ def choose_observation_candidate(map_grid, cost_grid, robot_xy, target_xy,
     result = select(nominal + cached)
     if result is not None:
         return result
+    if vertical_preference:
+        result = select(height_nominal)
+        if result is not None:
+            return result
     result = select(_fallback_points(map_grid, cost_grid, distances, robot,
                                     previous, attempted, capture_separation, seen))
     if result is not None:

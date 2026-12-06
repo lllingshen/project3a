@@ -1,0 +1,37 @@
+{
+  "run_head": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+  "dirty": "",
+  "commands": [
+    {
+      "command": [
+        "python3",
+        "-m",
+        "pytest",
+        "-q",
+        "src/tb3_locateanything/test",
+        "src/tb3_query/test",
+        "src/tb3_coordinator/test",
+        "tests"
+      ],
+      "log": "final_pytest_c8002e4.log",
+      "returncode": 0,
+      "wall_sec": 10.160570007001297,
+      "sha256": "e74bd3063c9eade37063bea345d8f23686f696e029d67b33bd5061dfe4e93a5b"
+    },
+    {
+      "command": [
+        "ctest",
+        "--test-dir",
+        "/dev/shm/project3a-functional-20261201/build/tb3_frontier_exploration",
+        "--output-on-failure",
+        "-E",
+        "(lint|flake|copyright|cpplint|uncrustify)"
+      ],
+      "log": "final_ctest_c8002e4.log",
+      "returncode": 0,
+      "wall_sec": 0.9985954919993674,
+      "sha256": "61606ecf46c2c013d35759239842b0766cf5000fd8183192819881f762f77096"
+    }
+  ],
+  "head_after": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf"
+}

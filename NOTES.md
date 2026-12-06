@@ -2,8 +2,10 @@
 
 The current pipeline is documented in [README](README.md), the
 [workflow diagram](docs/media/locateanything_overview.svg), and the
-[warehouse guide](docs/warehouse_examples.md). It uses `tb3_interfaces` for
-selected-target messages and LocateAnything for perception, memory, and queries.
+[warehouse guide](docs/warehouse_examples.md). It uses `tb3_query` for
+selected-target messages, typed tasks, and relational reasoning, with LocateAnything
+for perception and visual memory. The [final-profile instructions](docs/four_features/COMMANDS.md)
+cover the four-feature extension.
 
 The original course notes below are retained as historical background, including
 shared SLAM/Nav2 reasoning. Their old detector commands, package names, and

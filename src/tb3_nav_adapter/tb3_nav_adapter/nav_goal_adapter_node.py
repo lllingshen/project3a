@@ -8,7 +8,7 @@ a PoseStamped suitable for Nav2.
 
 Subscribed topics
 -----------------
-  /semantic_query_node/selected_target   tb3_interfaces/SemanticQueryResult
+  /semantic_query_node/selected_target   tb3_query/SemanticQueryResult
 
 Published topics
 ----------------
@@ -49,7 +49,7 @@ from tb3_nav_adapter.goal_adapter_core import yaw_to_quaternion
 from tb3_nav_adapter.safe_approach import CostGrid, select_safe_approach
 
 try:
-    from tb3_interfaces.msg import SemanticQueryResult
+    from tb3_query.msg import SemanticQueryResult
 except ImportError:
     SemanticQueryResult = None
 
@@ -61,12 +61,13 @@ class NavGoalAdapterNode(Node):
 
         if SemanticQueryResult is None:
             self.get_logger().fatal(
-                "tb3_interfaces/msg/SemanticQueryResult not available. "
-                "Did you source install/setup.bash after building tb3_interfaces?"
+                "tb3_query/msg/SemanticQueryResult not available. "
+                "Did you source install/setup.bash after building tb3_query?"
             )
             raise RuntimeError("SemanticQueryResult message not found")
 
         # ── Parameters ────────────────────────────────────────────────────
+        self.declare_parameter("retained_search", False)
         self.declare_parameter("approach_distance", 0.5)
         self.declare_parameter("min_standoff_distance", 0.3)
         self.declare_parameter("max_approach_distance", 1.0)
@@ -85,7 +86,9 @@ class NavGoalAdapterNode(Node):
         self._max_cost = self.get_parameter("max_endpoint_cost").value
         self._cost_age = self.get_parameter("costmap_max_age_sec").value
         self._robot_tf_age = self.get_parameter("robot_tf_max_age_sec").value
-        in_topic            = self.get_parameter("input_topic").value
+        self._retained_mode = self.get_parameter("retained_search").value
+        in_topic = ("/locateanything/accepted_target" if self._retained_mode
+                    else self.get_parameter("input_topic").value)
         out_topic           = self.get_parameter("output_topic").value
         self._target_frame  = self.get_parameter("target_frame").value
         self._tf_timeout    = self.get_parameter("tf_timeout").value
@@ -114,6 +117,8 @@ class NavGoalAdapterNode(Node):
             SemanticQueryResult, in_topic, self._query_cb, reliable_qos
         )
         self._goal_pub = self.create_publisher(PoseStamped, out_topic, reliable_qos)
+        if self._retained_mode:
+            self._retained_goal_pub = self.create_publisher(String, "/locateanything/retained_goal", reliable_qos)
         self._status_pub = self.create_publisher(String, "~/status", reliable_qos)
         self.create_subscription(
             OccupancyGrid, self.get_parameter("costmap_topic").value, self._cost_cb,
@@ -174,6 +179,12 @@ class NavGoalAdapterNode(Node):
                        stamp_ns=self.get_clock().now().nanoseconds,
                        costmap_stamp_ns=self._cost_stamp_ns, **details)
         self._status_pub.publish(String(data=json.dumps(payload, allow_nan=False)))
+        if state == "rejected" and getattr(self, "_retained_mode", False):
+            from tb3_query.retained_protocol import read_metadata
+            context = read_metadata(msg.status_message)
+            if context:
+                self._retained_goal_pub.publish(String(data=json.dumps(dict(
+                    token=context["token"], outcome="error", reason=reason))))
         if state == "rejected":
             self.get_logger().warn("No goal for %s: %s" % (msg.object_id, reason))
 
@@ -247,10 +258,21 @@ class NavGoalAdapterNode(Node):
         ry = robot_tf.transform.translation.y
 
         try:
+            pose_filter=None
+            max_approach=self._max_approach
+            if getattr(self,'_retained_mode',False):
+                metadata=json.loads(msg.status_message)
+                if metadata.get('task_v')==1:
+                    from .approach_framing import framing_filter
+                    pose_filter=framing_filter(metadata['approach_framing'])
+                    max_approach=metadata['approach_framing']['max_distance_m']
+                    if not self._max_approach<=max_approach<=4.:
+                        raise ValueError('final approach framing range is invalid')
             result = select_safe_approach(
                 self._cost_grid, (tx, ty), (rx, ry), self._approach_dist,
-                self._min_standoff, self._max_approach, self._max_cost)
-        except ValueError as exc:
+                self._min_standoff, max_approach, self._max_cost,
+                **({'pose_filter':pose_filter} if pose_filter is not None else {}))
+        except (ValueError,KeyError,TypeError) as exc:
             self._audit(msg, "rejected", str(exc))
             return
         # Reject if the synchronous search or TF wait outlived its sensor data.
@@ -282,7 +304,17 @@ class NavGoalAdapterNode(Node):
             % (msg.semantic_name, msg.object_id, gx, gy,
                self._target_frame, yaw * 57.2958))
 
-        self._goal_pub.publish(goal)
+        if getattr(self, "_retained_mode", False):
+            from tb3_query.retained_protocol import read_metadata
+            context = read_metadata(msg.status_message)
+            if context is None or context["outcome"] != "selected":
+                return
+            self._retained_goal_pub.publish(String(data=json.dumps(dict(
+                token=context["token"], outcome="goal", frame=goal.header.frame_id,
+                stamp=[goal.header.stamp.sec, goal.header.stamp.nanosec],
+                position=[gx, gy, 0.0], orientation=[qx, qy, qz, qw]), allow_nan=False)))
+        else:
+            self._goal_pub.publish(goal)
         self._audit(msg, "published", "reachable costmap-checked approach",
                     target_xy=[tx, ty], robot_xy=[rx, ry],
                     robot_tf_stamp_ns=robot_stamp, robot_tf_lookup_mode=robot_lookup_mode,

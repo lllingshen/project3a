@@ -65,6 +65,16 @@ def publisher():
     return SimpleNamespace(publish=messages.append, messages=messages)
 
 
+def exact_transform(target,source,when,translation=(0.,0.,0.)):
+    value=transform(when.nanoseconds/SECOND if when.nanoseconds else 100,translation)
+    value.header.frame_id=target;value.child_frame_id=source
+    return value
+
+
+def full_exact_transform(**kw):
+    return exact_transform(kw['target_frame'],kw['source_frame'],kw['target_time'])
+
+
 @pytest.fixture
 def node():
     # Bind real methods to a plain object: no rclpy.init(), process, timer or DDS.
@@ -159,7 +169,7 @@ def test_localization_rejects_stale_current_map_alignment(node, monkeypatch):
     view = stored_view(node)
     monkeypatch.setattr(module, "localize_box", lambda *args: (Vector3(1, 2, 0), {}))
     node.tf_buffer = SimpleNamespace(lookup_transform=lambda *args: transform(90))
-    with pytest.raises(ValueError, match="map-to-odom transform is stale"):
+    with pytest.raises(ValueError, match="MISSING_TF_PUBLISHER"):
         node._localize(view, BOX)
 
 
@@ -178,11 +188,12 @@ def test_capture_freezes_synchronized_messages_and_observation_time_transforms(n
 
     def lookup(*args):
         calls.append(args)
-        return transform(99.8, (float(len(calls)), 0, 0))
+        return exact_transform(*args,translation=(float(len(calls)),0,0))
 
     full_calls = []
     node.tf_buffer = SimpleNamespace(lookup_transform=lookup,
-        lookup_transform_full=lambda **kwargs: full_calls.append(kwargs) or transform(99.8, (7., 0., 0.)))
+        lookup_transform_full=lambda **kwargs: full_calls.append(kwargs) or exact_transform(
+            kwargs['target_frame'],kwargs['source_frame'],kwargs['target_time'],translation=(7.,0.,0.)))
     node.bridge = SimpleNamespace(imgmsg_to_cv2=lambda *args: np.zeros((480, 640, 3), dtype=np.uint8))
     snapshot = node._capture()
     assert snapshot["image"] is image and snapshot["scan"] is scan
@@ -214,8 +225,8 @@ def depth_capture_inputs(node):
     node.scans.append(stamped(LaserScan(), 99.81, "base_scan"))
     node.odoms.append(odom(99.8))
     node.depths, node.depth_infos = deque([depth]), deque([info])
-    node.tf_buffer = SimpleNamespace(lookup_transform=lambda *args: transform(99.8),
-                                     lookup_transform_full=lambda **kwargs: transform(99.8))
+    node.tf_buffer = SimpleNamespace(lookup_transform=exact_transform,
+                                     lookup_transform_full=full_exact_transform)
     node.bridge = SimpleNamespace(imgmsg_to_cv2=lambda msg, encoding:
         np.full((480, 640), 3., np.float32) if msg is depth else np.zeros((480, 640, 3), np.uint8))
     return depth, info
@@ -338,7 +349,7 @@ def test_capture_does_not_fall_back_to_same_time_tf_when_full_transform_is_missi
         raise module.tf2_ros.ExtrapolationException("missing cross-time odometry")
     node.tf_buffer = SimpleNamespace(lookup_transform_full=missing,
                                     lookup_transform=lambda *args: transform())
-    with pytest.raises(module.tf2_ros.ExtrapolationException, match="cross-time"):
+    with pytest.raises(module.EvidenceUnavailable, match="cross-time"):
         node._capture()
 
 
@@ -1627,3 +1638,34 @@ def test_heartbeat_does_not_publish_previous_epoch_after_clock_rollback(node):
     payload = module.json.loads(node.memory_pub.messages[-1].data)
     assert payload['epoch'] == 1 and payload['publish_stamp_ns'] == SECOND
     assert payload['landmarks'] == [] and payload['map_projection']['transform'] is None
+
+
+@pytest.mark.parametrize('change',['geometry','reference','cancel','new_task'])
+def test_capture_A_complete_after_B_never_labels_old_image_as_new_context(node,change):
+    from copy import deepcopy
+    from tb3_locateanything.semantic_query_bridge import SemanticQueryBridge
+    # Execute real synchronized capture; only transport/sensors are synthetic.
+    node.p['final_project']=True
+    node.final_search_context=dict(task_id='A',task_revision=0,map_epoch=0,geometry_version=1,
+        started_stamp_ns=98*SECOND,reference_status='SUPPORTED',reference=dict(
+        object_id='table_0',position=[2.,0.],geometry_version=1))
+    node._current_projection=lambda _:transform(99.8)
+    image=stamped(Image(),99.8,'camera_optical');image.width,image.height=640,480
+    scan=stamped(LaserScan(),99.8,'base_scan')
+    info=stamped(CameraInfo(),99.8,'camera_optical');info.width,info.height=640,480
+    info.k=[320.,0.,320.,0.,320.,240.,0.,0.,1.]
+    node.images.append(image);node.scans.append(scan);node.infos.append(info);node.odoms.append(odom(99.8))
+    node.tf_buffer.lookup_transform=exact_transform
+    node.tf_buffer.lookup_transform_full=full_exact_transform
+    node.bridge=SimpleNamespace(imgmsg_to_cv2=lambda *args:np.zeros((480,640,3),dtype=np.uint8))
+    snapshot=node._capture()
+    frozen=deepcopy(snapshot['final_search_context'])
+    if change=='geometry':node.final_search_context['geometry_version']=2
+    elif change=='reference':node.final_search_context['reference']['object_id']='table_1'
+    elif change=='cancel':node.final_search_context=None
+    else:node.final_search_context['task_id']='B'
+    assert snapshot['final_search_context']==frozen
+    node.final_perception_pub=SimpleNamespace(publish=lambda _:pytest.fail('old A must not mark B inspected'))
+    view=node.memory.add_view(snapshot,int(99.8*SECOND),0,0,0,dedicated_capture=True)
+    SemanticQueryBridge._final_perception_complete(node,view)
+    assert node.events[-1]['state']=='semantic_perception_rejected'

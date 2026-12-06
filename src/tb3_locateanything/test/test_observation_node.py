@@ -37,20 +37,22 @@ def event(s, request, kind, second=100):
 
 
 def test_proposals_are_immutable_then_expire_without_spending_attempts():
-    s = state()
-    first = offer(s)
-    assert offer(s, second=101, point=(8., 9.)) == first
-    second = offer(s, second=102, point=(8., 9.))
-    assert second["request_id"] != first["request_id"]
-    assert first["request_id"] in s.records
-    assert s.total_attempts == 0 and s.first_dispatch_ns is None
-
+    s=state();first=offer(s)
+    assert offer(s,second=103,point=(8.,9.))==first
+    assert s.current(103*SECOND+1) is None and s.retiring==first['request_id']
+    assert offer(s,second=104) is None
+    event(s,first,'canceled',104)
+    second=offer(s,second=104,point=(8.,9.))
+    assert second['request_id']!=first['request_id']
+    assert s.total_attempts==0 and s.first_dispatch_ns is None
 
 def test_cached_positions_are_recent_bounded_deduplicated_and_task_local():
     s = state('candidate_0', 'another')
     for index in range(40):
-        offer(s, second=100+2*index, point=(float(index), 0.))
-    offer(s, second=180, point=(39.01, 0.))
+        request=offer(s, second=100+2*index, point=(float(index), 0.))
+        event(s,request,'rejected',100+2*index)
+    request=offer(s, second=180, point=(39.01, 0.))
+    event(s,request,'rejected',180)
     offer(s, track='another', second=182, point=(90., 0.))
     points = s.cached_positions('candidate_0')
     assert len(points) == 32 and points[0] == (39.01, 0.)
@@ -74,17 +76,15 @@ def test_cached_positions_exclude_actual_attempts_and_geometry_rejections(kind):
 
 
 def test_late_dispatch_of_archived_proposal_pins_original_and_counts_once():
-    s = state()
-    first = offer(s)
-    newer = offer(s, second=102)
-    event(s, first, "dispatched", 102.1)
-    event(s, first, "dispatched", 102.2)
-    assert s.active == first["request_id"] and s.proposal is None
-    assert s.total_attempts == 1 and s.attempted_odom == {"candidate_0": [(1., 2.)]}
-    event(s, newer, "rejected", 102.3)
-    assert s.active == first["request_id"]
-    assert offer(s, second=103) is None
-
+    s=state();first=offer(s)
+    s.current(104*SECOND)
+    assert s.retiring==first['request_id'] and offer(s,second=104) is None
+    event(s,first,'dispatched',104.1);event(s,first,'dispatched',104.2)
+    assert s.active==first['request_id'] and s.cancel_requested and s.total_attempts==1
+    event(s,first,'canceled',104.3)
+    newer=offer(s,second=105)
+    event(s,first,'accepted',105.1);event(s,first,'canceled',105.2)
+    assert s.proposal==newer['request_id'] and s.active is None
 
 def test_rejected_unselected_proposal_costs_no_attempt_and_old_result_cannot_clear_new_goal():
     s = state()
@@ -148,10 +148,10 @@ def test_confirmed_or_removed_track_withdraws_without_creating_new_identity(disp
     if dispatched:
         event(s, request, "dispatched")
     assert s.reconcile([], 101*SECOND)
-    assert s.proposal is None
+    assert s.retiring==request['request_id']
     if dispatched:
         assert s.cancel_requested and s.active == request["request_id"]
-        event(s, request, "canceled", 102)
+    event(s, request, "canceled", 102)
     assert s.status(103*SECOND)["state"] == "no_pending_tracks"
 
 
@@ -187,8 +187,10 @@ def test_clock_rollback_clears_budgets_and_old_events_cannot_affect_new_epoch():
     first = offer(s)
     event(s, first, "dispatched")
     assert s.clock(1*SECOND)
-    assert s.total_attempts == 0 and s.active is None and not s.records
+    assert s.total_attempts == 0 and s.active is None and s.retiring==first['request_id']
     s.reconcile(["candidate_0"], SECOND)
+    assert offer(s,second=1) is None
+    event(s,first,'canceled',1)
     second = offer(s, second=1)
     assert first["request_id"] != second["request_id"]
     assert not event(s, first, "dispatched", 1.1)
@@ -336,7 +338,9 @@ def test_node_passes_every_retained_camera_with_current_map_yaw_to_planner(node)
 
 
 def test_node_transforms_cached_odom_position_with_current_tf_and_replans_heading(node):
-    old = node.state.offer('candidate_0', (999., 999., -2.), (1., 2.), 98*SECOND)
+    old = node.state.offer('candidate_0', (999., 999., -2.), (1., 2.), 96*SECOND)
+    node.state.current(100*SECOND)
+    event(node.state,old,'canceled',100)
     node._tick()
     _, kwargs = node.planner_calls[-1]
     assert kwargs['cached_viewpoints'] == pytest.approx([(8., 21.)])
@@ -387,7 +391,7 @@ def test_resolved_or_expired_hint_clears_active_task_without_claiming_expired_co
     new = copy.deepcopy(node.memory)
     new['observation_hints'][0]['status'] = status
     node._memory_cb(String(data=json.dumps(new)))
-    assert node.request_pub.records[-1] == {'request_id': ''}
+    assert (not node.request_pub.records or node.request_pub.records[-1]['request_id']=='')
     node._event_cb(String(data=json.dumps({**request, 'event': 'canceled'})))
     node._tick()
     assert node.state.total_attempts == 1 and node.busy_pub.records[-1] is False
@@ -453,19 +457,23 @@ def test_node_fails_closed_on_stale_or_incomplete_inputs(node, bad):
     else:
         node.map_msg.header.frame_id = "odom"
     node._tick()
-    assert node.request_pub.records[-1] == {"request_id": ""}
+    assert (not node.request_pub.records or node.request_pub.records[-1]['request_id']=='')
     assert node.status_pub.records[-1]["incomplete"]
     assert not node.planner_calls
 
 
 def test_command_callback_withdraws_immediately_and_timer_does_not_resume(node):
     node._tick()
+    request=node.request_pub.records[-1]
     node._command_cb(String(data="go to any object"))
-    assert node.request_pub.records[-1] == {"request_id": ""}
+    assert (not node.request_pub.records or node.request_pub.records[-1]['request_id']=='')
     assert node.busy_pub.records[-1] is False
     node._tick()
     assert node.status_pub.records[-1]["state"] == "paused"
     node._enabled_cb(Bool(data=True))
+    node._tick()
+    assert node.state.retiring==request['request_id']
+    node._event_cb(String(data=json.dumps({**request,'event':'canceled'})))
     node._tick()
     assert node.request_pub.records[-1]["request_id"]
 
@@ -484,7 +492,7 @@ def test_memory_promotion_clears_proposal_and_preserves_confirmed_memory(node):
     node._tick()
     new_memory = {"landmarks": [{"object_id": "anything_0", "confirmed": True}], "pending_landmarks": []}
     node._memory_cb(String(data=json.dumps(new_memory)))
-    assert node.request_pub.records[-1] == {"request_id": ""}
+    assert (not node.request_pub.records or node.request_pub.records[-1]['request_id']=='')
     node._tick()
     assert not node.status_pub.records[-1]["incomplete"]
     assert node.busy_pub.records[-1] is False
@@ -538,23 +546,23 @@ def test_success_dwell_keeps_busy_but_user_pause_releases_it(node):
 
 
 def test_expired_proposal_clear_precedes_replacement_without_spending_attempt(node):
+    node._tick();previous=node.request_pub.records[-1]
+    node.now_ns=104*SECOND;node.cost_msg=grid(104);node.tf_buffer.lookup_transform=lookup(104)
+    node.camera_info=camera_info(104)
+    node._tick();node._tick()
+    assert node.request_pub.records[-1]['retire_request_id']==previous['request_id']
+    assert node.state.retiring==previous['request_id']
+    node._event_cb(String(data=json.dumps({**previous,'event':'canceled'})))
     node._tick()
-    previous = node.request_pub.records[-1]
-    node.now_ns = 102*SECOND
-    node.cost_msg = grid(102)
-    node.tf_buffer.lookup_transform = lookup(102)
-    node._tick()
-    assert node.request_pub.records[-2] == {'request_id': ''}
-    assert node.request_pub.records[-1]['request_id'] != previous['request_id']
-    assert node.state.total_attempts == 0
-
+    assert node.request_pub.records[-1]['request_id'] not in ('',previous['request_id'])
+    assert node.state.total_attempts==0
 
 def test_node_clock_rollback_discards_cached_grids_and_memory(node):
     node._tick()
     node.now_ns = SECOND
     node._tick()
     assert node.memory is node.map_msg is node.cost_msg is None
-    assert node.state.epoch == 1 and node.request_pub.records[-1] == {"request_id": ""}
+    assert node.state.epoch == 1 and (not node.request_pub.records or node.request_pub.records[-1]['request_id']=='')
 
 
 @pytest.mark.parametrize('missing', ['calibration', 'tolerances', 'stale_calibration', 'stale_tolerances', 'nan_skew', 'pitched_camera'])
@@ -574,7 +582,7 @@ def test_no_proposal_without_current_calibration_tolerances_and_level_extrinsic(
         node.tf_buffer.lookup_transform = lambda target, source, *args: (
             transform() if target == 'base_link' else original(target, source, *args))
     node._tick()
-    assert not node.planner_calls and node.request_pub.records[-1] == {'request_id': ''}
+    assert not node.planner_calls and (not node.request_pub.records or node.request_pub.records[-1]['request_id']=='')
     assert node.busy_pub.records[-1] is False
 
 
@@ -763,7 +771,7 @@ def test_unselected_uncertain_proposal_expiry_rejection_and_clock_reset_do_not_s
     s = state()
     first = s.offer('candidate_0', (1., 2., .3), (1., 2.), 100*SECOND,
                     module.UNKNOWN_VISIBILITY, [False])
-    assert s.current(102*SECOND) is None
+    assert s.current(103*SECOND+1) is None
     event(s, first, 'rejected', 102)
     second = s.offer('candidate_0', (2., 3., .3), (2., 3.), 102*SECOND,
                      module.UNKNOWN_VISIBILITY, [False])
@@ -774,6 +782,7 @@ def test_unselected_uncertain_proposal_expiry_rejection_and_clock_reset_do_not_s
     assert s.uncertain_dispatched == {} and s.total_attempts == 0
     assert not event(s, second, 'dispatched', 2)
     s.reconcile(['candidate_0'], 2*SECOND)
+    event(s,second,'canceled',2)
     assert s.offer('candidate_0', (2., 3., .3), (2., 3.), 2*SECOND,
                     module.UNKNOWN_VISIBILITY, [False]) is not None
 

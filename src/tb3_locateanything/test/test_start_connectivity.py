@@ -179,7 +179,7 @@ def test_unknown_start_missing_or_invalid_proof_fails_closed_without_blocking(no
         t=transform(98 if kind=='wrong_stamp' else 99);t.child_frame_id='wrong' if kind=='wrong_child' else 'base_link';return t
     node.tf_buffer.lookup_transform=exact
     node._tick()
-    assert not node.request_pub.records[-1]['request_id'] and not node.planner_calls
+    assert (not node.request_pub.records or not node.request_pub.records[-1]['request_id']) and not node.planner_calls
     assert node.state.total_attempts==0 and not node.busy_pub.records[-1]
     assert all(t==99*SECOND for t in calls)
 
@@ -305,7 +305,7 @@ def test_unknown_start_future_latest_requires_nonblocking_exact_now_same_pose(no
         assert min(p[0] for p in kwargs['start_footprint'])==pytest.approx(9.1)
         assert node.request_pub.records[-1]['request_id']
     else:
-        assert not node.planner_calls and not node.request_pub.records[-1]['request_id']
+        assert not node.planner_calls and (not node.request_pub.records or not node.request_pub.records[-1]['request_id'])
 
 
 @pytest.mark.parametrize('seconds',[0.,99.249,100.001])

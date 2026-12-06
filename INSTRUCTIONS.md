@@ -1,6 +1,9 @@
 # Project 3 — LocateAnything
 
-Follow the [main README](README.md) to build the six packages and run one of the
+For the final four-feature project, use the [feature instructions](docs/four_features/COMMANDS.md)
+and [recorded examples](docs/demo.md). The final snapshot builds nine packages.
+
+Follow the [main README](README.md) to build the workspace and run one of the
 three demo scenes. The current workflow uses two terminals: one for the stack,
 one for commands. The external model runtime and model files must be configured
 before launch.
@@ -14,7 +17,7 @@ before launch.
 See [the recorded query clips](docs/media/demos/README.md) for examples.
 The original assignment below is retained for course provenance. Its detector
 implementation task and six-terminal commands apply only to the upstream course,
-not to this LocateAnything-only checkout.
+not to the final-project profile. The optional baseline packages are retained.
 
 <details>
 <summary>Original course assignment (historical reference)</summary>

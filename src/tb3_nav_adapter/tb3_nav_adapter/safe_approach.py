@@ -64,7 +64,7 @@ class SafeApproach:
 
 def select_safe_approach(grid, target_xy, robot_xy, approach_distance=.5,
                          min_standoff=.3, max_approach_distance=1.,
-                         max_endpoint_cost=60):
+                         max_endpoint_cost=60, *, pose_filter=None):
     """Prefer the original standoff, then smaller radius and shortest route.
 
     All routes use known cells below the inscribed threshold. Endpoints must
@@ -86,7 +86,8 @@ def select_safe_approach(grid, target_xy, robot_xy, approach_distance=.5,
     if start is None or not 0 <= grid.data[start] < 99:
         raise ValueError("robot start is outside known traversable costmap")
     direct_distance = math.hypot(tx-rx, ty-ry)
-    if direct_distance <= approach_distance and grid.data[start] <= max_endpoint_cost:
+    if (direct_distance <= approach_distance and grid.data[start] <= max_endpoint_cost
+            and (pose_filter is None or pose_filter(rx,ry,nominal[2]))):
         return SafeApproach(rx, ry, nominal[2], int(grid.data[start]),
                             direct_distance, 0., 0., 1, 1)
 
@@ -111,6 +112,8 @@ def select_safe_approach(grid, target_xy, robot_xy, approach_distance=.5,
         x, y = grid.center(index)
         radius = math.hypot(tx-x, ty-y)
         if not approach_distance-1e-9 <= radius <= max_approach_distance+1e-9:
+            continue
+        if pose_filter is not None and not pose_filter(x,y,math.atan2(ty-y,tx-x)):
             continue
         count += 1
         offset = math.hypot(x-nominal[0], y-nominal[1])

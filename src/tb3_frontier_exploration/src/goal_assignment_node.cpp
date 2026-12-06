@@ -1,3 +1,4 @@
+#include <map>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <nav2_msgs/action/navigate_to_pose.hpp>
@@ -28,6 +29,7 @@
 #include "footprint_proof.hpp"
 #include "observation_protocol.hpp"
 #include "goal_selection_policy.hpp"
+#include "semantic_search_protocol.hpp"
 
 /**
  * @file goal_assignment_node.cpp
@@ -92,6 +94,7 @@ public:
     declare_parameter<std::string>("odom_topic", "/odometry/filtered");
     declare_parameter<std::string>("navigate_to_pose_action", "navigate_to_pose");
     declare_parameter<bool>("require_nav2_active", false);
+    declare_parameter<bool>("semantic_search_enabled", false);
     declare_parameter<std::string>("navigation_lifecycle_service",
       "/lifecycle_manager_navigation/is_active");
     declare_parameter<std::string>("frame_id", "map");
@@ -189,6 +192,21 @@ public:
         observation_busy_ = msg->data;
         observation_busy_stamp_ns_ = now().nanoseconds();
       });
+    if (get_parameter("semantic_search_enabled").as_bool()) {
+      semantic_search_sub_ = create_subscription<std_msgs::msg::String>(
+        "/semantic_task/search_context", rclcpp::QoS(1).reliable().transient_local(),
+        [this](const std_msgs::msg::String::SharedPtr msg) {
+          const auto old_prefix = semantic_lease_.prefix;
+          if (!semantic_lease_.update(msg->data, semanticWall(), observations_.active.has_value())) {return;}
+          if (semantic_lease_.new_task && !observations_.active && !semantic_cancel_generation_) {
+            observation_phase_.clock_rollback();  // New task, never a retry/revision budget reset.
+          }
+          if ((!semantic_lease_.enabled || old_prefix != semantic_lease_.prefix) &&
+            ((observations_.active && observations_.active->request_id.rfind(old_prefix, 0) == 0) ||
+            (observations_.pending && observations_.pending->request_id.rfind(old_prefix, 0) == 0)))
+          {cancelObservation("canceled", "semantic task ownership changed");}
+        });
+    }
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       odom_topic, 10, std::bind(&GoalAssignmentNode::odomCallback, this, std::placeholders::_1));
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
@@ -387,6 +405,9 @@ private:
     // frame/pose. Do not log their default zero coordinates as real evidence.
     payload["stamp_ns"] = std::string(event) == "dispatched" && observation_sent_ns_ ?
       *observation_sent_ns_ : now().nanoseconds();
+    if (observation_goal_audit_.count(request.request_id)) {
+      payload["navigation"]=observation_goal_audit_.at(request.request_id);
+    }
     if (!request.frame_id.empty()) {
       payload["frame_id"] = request.frame_id;
       payload["request_x"] = request.x;
@@ -405,7 +426,18 @@ private:
   void cancelObservation(const char * event, const std::string & reason, bool clear_dwell = true)
   {
     const bool had_active = observations_.active.has_value();
-    for (const auto & request : observations_.cancel_all()) {observationEvent(request, event, reason);}
+    const auto active = observations_.active;
+    if (had_active) {
+      semantic_cancel_generation_ = goal_generation_;
+      semantic_cancel_request_ = active;
+      semantic_cancel_event_ = event;
+      semantic_cancel_reason_ = reason;
+    }
+    for (const auto & request : observations_.cancel_all()) {
+      if (!semantic_cancel_request_ || request.request_id != semantic_cancel_request_->request_id) {
+        observationEvent(request, event, reason);
+      }
+    }
     if (clear_dwell) {observation_dwell_until_ns_.reset();}
     observation_sent_ns_.reset();
     if (had_active) {
@@ -415,6 +447,20 @@ private:
       goal_sent_time_.reset();
       state_ = State::IDLE;
       if (handle) {nav_client_->async_cancel_goal(handle);}
+    }
+  }
+
+  static double semanticWall()
+  {return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+
+  void semanticCancelFinished(uint64_t generation)
+  {
+    if (semantic_cancel_generation_ && *semantic_cancel_generation_ == generation) {
+      if (semantic_cancel_request_) {
+        observationEvent(*semantic_cancel_request_, semantic_cancel_event_.c_str(),
+          semantic_cancel_reason_ + "; confirmed Nav2 terminal or rejection");
+      }
+      semantic_cancel_generation_.reset(); semantic_cancel_request_.reset();
     }
   }
 
@@ -453,7 +499,24 @@ private:
       observationEvent(identity, "rejected", "invalid request: " + reason, "protocol");
       return;
     }
-    if (parsed->clear()) {cancelObservation("canceled", "proposal withdrawn", false); return;}
+    if (parsed->clear()) {
+      const auto id=parsed->retire_request_id;
+      if (id.empty()) {cancelObservation("canceled", "legacy owner withdrawn", false); return;}
+      // Wait for the actual active goal terminal, including duplicate retire messages.
+      if (semantic_cancel_request_ && semantic_cancel_request_->request_id == id) {return;}
+      if ((observations_.pending && observations_.pending->request_id == id && observations_.pending->track_id == parsed->track_id) ||
+          (observations_.active && observations_.active->request_id == id && observations_.active->track_id == parsed->track_id)) {
+        cancelObservation("canceled", "scoped retire: " + parsed->retire_reason, false);
+      } else {
+        ObservationRequest identity; identity.request_id=id; identity.track_id=parsed->track_id;
+        observationEvent(identity, "canceled", "scoped retire acknowledged; ID has no owned motion", "retired");
+      }
+      return;
+    }
+    if (get_parameter("semantic_search_enabled").as_bool() &&
+      parsed->request_id.rfind("observation-semantic-", 0) == 0 &&
+      (!semantic_lease_.fresh(semanticWall()) || !semantic_lease_.owns(parsed->request_id)))
+    {observationEvent(*parsed, "rejected", "stale semantic task/revision", "protocol"); return;}
     if (!exploration_enabled_ || inclination_.blocked || start_motion_.blocked) {
       observationEvent(*parsed, "paused", "exploration disabled or robot blocked");
       return;
@@ -461,8 +524,19 @@ private:
     if (!observations_.offer(*parsed, now().nanoseconds(), reason)) {
       const auto code = reason == "request is expired or future-dated" ? "expired" :
         reason == "another observation is active" ? "busy" : "protocol";
+      if (observations_.pending && same_observation(*observations_.pending,*parsed) &&
+          !observation_fresh(*parsed,now().nanoseconds())) {observations_.retire_pending();}
       observationEvent(*parsed, "rejected", reason, code);
+      return;
     }
+    // Wake the same guarded executive when owned work arrives. A 1 Hz timer
+    // can repeatedly coincide with a slightly future SLAM map publication;
+    // waiting for that timer loses an otherwise valid short-lived proposal.
+    // NAVIGATING is never preempted, and all clock/TF/map/footprint/action
+    // checks still run inside timerCallback before an actual dispatch.
+    if (get_parameter("semantic_search_enabled").as_bool() && state_ == State::IDLE &&
+      semantic_lease_.fresh(semanticWall()) && semantic_lease_.owns(parsed->request_id))
+    {timerCallback();}
   }
 
   // First dispatch follows geometric exhaustion; an established bounded phase
@@ -826,6 +900,16 @@ private:
   void timerCallback()
   {
     checkObservationClock();
+    if (get_parameter("semantic_search_enabled").as_bool()) {
+      if (semantic_lease_.enabled && !semantic_lease_.fresh(semanticWall()) &&
+        observations_.active && semantic_lease_.owns(observations_.active->request_id))
+      {cancelObservation("canceled", "semantic context heartbeat expired");}
+      if (semantic_cancel_generation_) {
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000,
+          "[semantic_search] Waiting for actual canceled-goal terminal; no replacement dispatch");
+        return;
+      }
+    }
     if (observations_.pending && !observation_fresh(*observations_.pending, now().nanoseconds())) {
       const auto expired = observations_.retire_pending();
       observationEvent(*expired, "rejected", "request expired before dispatch", "expired");
@@ -983,6 +1067,19 @@ private:
     // ordinary frontier travel. No goal is preempted: NAVIGATING, warmup,
     // safety, fresh frontier input and the success dwell were checked above.
     // Missing/false/stale busy or the fixed deadline restores normal priority.
+    if (get_parameter("semantic_search_enabled").as_bool() &&
+      semantic_lease_.fresh(semanticWall()) && observations_.pending &&
+      semantic_lease_.owns(observations_.pending->request_id))
+    {
+      if (dispatchObservation(rx, ry, frame_id)) {return;}
+    }
+    if (get_parameter("semantic_search_enabled").as_bool() &&
+      semantic_lease_.reserve_initial_inspection(semanticWall()))
+    {
+      RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
+        "[semantic_search] Waiting in fixed initial inspection slot for a safe owned proposal");
+      return;
+    }
     if (observation_phase_.reserve(exploration_enabled_, observation_busy_,
       observation_busy_stamp_ns_, now().nanoseconds()))
     {
@@ -1160,6 +1257,7 @@ private:
   void dispatchNavGoal(double gx, double gy, const std::string & frame_id, const char * source,
     double goal_yaw = 0.0, std::optional<ObservationRequest> observation = std::nullopt)
   {
+    if (semantic_cancel_generation_) {return;}
     if (!exploration_enabled_ || inclination_.blocked || start_motion_.blocked) {
       if (observation) {cancelObservation("paused", "exploration disabled or robot blocked before send");}
       return;
@@ -1191,12 +1289,19 @@ private:
     const std::string source_tag(source);
     const auto generation = ++goal_generation_;
     send_opts.goal_response_callback = [this, source_tag, generation, observation](typename GoalHandle::SharedPtr gh) {
+      if (observation && gh) {
+        observation_goal_audit_[observation->request_id]={{"goal_uuid",gh->get_goal_id()},
+            {"generation",generation},{"accepted_stamp_ns",now().nanoseconds()}};
+      }
       if (generation != goal_generation_ || !exploration_enabled_) {
         if (gh) {
           nav_client_->async_cancel_goal(gh);
           RCLCPP_INFO(get_logger(), "[exploration] Canceled late goal acceptance after pause");
-          if (observation) {observationEvent(*observation, "canceled", "late acceptance for invalidated observation");}
+          if (observation && (!semantic_cancel_generation_ || *semantic_cancel_generation_ != generation)) {
+            observationEvent(*observation, "canceled", "late acceptance for invalidated observation");
+          }
         }
+        else {semanticCancelFinished(generation);}
         return;
       }
       if (gh) {
@@ -1229,6 +1334,13 @@ private:
           get_parameter("goal_progress_distance").as_double());
       };
     send_opts.result_callback = [this, source_tag, generation, observation](const GoalHandle::WrappedResult & result) {
+      if (observation) {
+        auto & audit=observation_goal_audit_[observation->request_id];
+        audit["goal_uuid"]=result.goal_id; audit["generation"]=generation;
+        audit["result_code"]=static_cast<int>(result.code); audit["result_stamp_ns"]=now().nanoseconds();
+        observationEvent(*observation,"nav_result");
+      }
+      semanticCancelFinished(generation);
       if (generation != goal_generation_) return;
       current_goal_handle_.reset();
       goal_sent_time_.reset();
@@ -1594,6 +1706,12 @@ private:
   rclcpp::Subscription<geometry_msgs::msg::PoseArray>::SharedPtr frontiers_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr observation_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr observation_busy_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr semantic_search_sub_;
+  SemanticSearchLease semantic_lease_;
+  std::optional<uint64_t> semantic_cancel_generation_;
+  std::optional<ObservationRequest> semantic_cancel_request_;
+  std::map<std::string,nlohmann::json> observation_goal_audit_;
+  std::string semantic_cancel_event_, semantic_cancel_reason_;
   ObservationPhase observation_phase_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr observation_event_pub_;
   ObservationProtocol observations_;

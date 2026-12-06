@@ -1,0 +1,19 @@
+{
+  "scope": "Development regression from static blue-table fragmentation; sensor geometry only, no GT pose input",
+  "sources": [
+    {
+      "role": "old",
+      "view_id": "view_54",
+      "stamp_ns": 110282000000,
+      "source": "/media/lingshen/MIGRATION_BACKUP/project3a_repair_20261130/runtime/F3_tables_motion_v4/model_evidence/view_54_depth.npy",
+      "sha256": "892fd6ceb7f4d1b50751ccd51f312d8c072e8815e1bb2fd29c8dce101142ce76"
+    },
+    {
+      "role": "new",
+      "view_id": "view_62",
+      "stamp_ns": 141381000000,
+      "source": "/media/lingshen/MIGRATION_BACKUP/project3a_repair_20261130/runtime/F3_tables_motion_v4/model_evidence/view_62_depth.npy",
+      "sha256": "5f01b0c2153957e5014aa13832aa20cdafb27a2532cbedd70a43c049168696b5"
+    }
+  ]
+}

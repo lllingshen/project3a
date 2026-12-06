@@ -54,13 +54,15 @@ class VerticalFraming:
     base_quaternion: tuple
     xy_tolerance: float
     yaw_tolerance: float
+    image_border_fraction: float = .005
 
     def __post_init__(self):
         if (not isinstance(self.height, int) or self.height < 8 or
-                not all(math.isfinite(v) for v in (self.fy, self.cy, self.xy_tolerance, self.yaw_tolerance)) or
-                self.fy <= 0 or self.xy_tolerance < 0 or not 0 <= self.yaw_tolerance < math.pi/2):
+                not all(math.isfinite(v) for v in (self.fy, self.cy, self.xy_tolerance, self.yaw_tolerance, self.image_border_fraction)) or
+                self.fy <= 0 or self.xy_tolerance < 0 or not 0 <= self.yaw_tolerance < math.pi/2
+                or not 0 <= self.image_border_fraction < .5):
             raise ValueError("invalid vertical calibration or arrival tolerances")
-        edge = max(2., self.height*.005)
+        edge = max(2., self.height*self.image_border_fraction)
         if not edge < self.cy < self.height-edge:
             raise ValueError("vertical principal point leaves no image margin")
         object.__setattr__(self, 'mount_quaternion', _quat(self.mount_quaternion))
@@ -82,7 +84,7 @@ class VerticalFraming:
         def world(vector):
             b = _rotate(self.base_quaternion, _rotate(self.mount_quaternion, vector))
             return (c*b[0]-s*b[1], s*b[0]+c*b[1], b[2])
-        edge = max(2., self.height*.005)
+        edge = max(2., self.height*self.image_border_fraction)
         planes = [('front', (0., 0., 1.)), ('top', (0., self.fy, self.cy-edge)),
                   ('bottom', (0., -self.fy, self.height-edge-self.cy))]
         robust, nominal = {}, {}
@@ -112,6 +114,8 @@ class VerticalFraming:
                 'mount_translation_xyz': list(self.mount_translation),
                 'mount_quaternion_xyzw': list(self.mount_quaternion),
                 'image_height': self.height, 'fy': self.fy, 'cy': self.cy,
+                'image_border_fraction': self.image_border_fraction,
+                'image_border_pixels': edge,
                 'measured_map_height_range_m': [min(p[2] for p in support),
                                               max(p[2] for p in support)],
                 'assumption': 'Captured base height/roll/pitch unchanged; only XY/yaw arrival errors bounded.',
