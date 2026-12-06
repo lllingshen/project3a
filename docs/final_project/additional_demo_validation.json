@@ -1,0 +1,491 @@
+{
+  "schema_version": 1,
+  "repository": "lllingshen/project3a",
+  "generated_utc": "2026-12-06T20:29:35.814873+00:00",
+  "exported_clip_count": 8,
+  "verified_ready_count": 8,
+  "pending_upload_count": 0,
+  "expected_additional_clip_count": 8,
+  "complete_eight_clip_set": true,
+  "exporter_sha256": "9dfe1c1644bdcf2e1e20fd4aa9220686f8e9591b65bcb1ddbae8a9d3aa734fbd",
+  "scope": "Selected prepared examples; recorded feature evidence, not a population success-rate estimate.",
+  "caveats": [
+    "Clarification answers are scripted, with the recorded wait disclosed.",
+    "Fixture moves and unseen-target insertions are controlled scene setup; semantic evidence comes from the recorded sensor chain.",
+    "Support-representative distances and approach-pose residuals do not imply exact object centers or physical contact.",
+    "Public video hashes and canonical URLs are joined from completed uploads; anonymous playback availability is checked separately."
+  ],
+  "examples": [
+    {
+      "feature": "F1",
+      "example_index": 2,
+      "title": "Selecting the extinguisher closest to a storage rack",
+      "command": "go to the fire extinguisher closest to the storage rack",
+      "outcome": "The chosen extinguisher is closer to the storage rack (1.09 m versus 1.83 m), although the other extinguisher is closer to the robot at task acceptance (2.85 m versus 4.27 m). These are measured RGB-D support distances. The selected target reaches VERIFIED with navigation idle.",
+      "video_url": "https://github.com/user-attachments/assets/7adc36ef-e6c8-423e-83c6-1b4c737ab613",
+      "runtime_source_revision": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+      "arrival": {
+        "task_revision": 0,
+        "entity_id": "entity_1",
+        "occurrence_id": "occurrence_1",
+        "fresh_view": "view_21",
+        "fresh_after_result_sec": 2.796,
+        "xy_residual_m": 0.20988417557516487
+      },
+      "distinction": {
+        "type": "relation_selection",
+        "selected_entity_id": "entity_1",
+        "reference_entity_id": "entity_2",
+        "candidate_measurements": [
+          {
+            "entity_id": "entity_0",
+            "distance_m": 1.833652791294392,
+            "lower_m": 1.753652791294392,
+            "upper_m": 1.9136527912943921,
+            "robot_distance_m": 2.8522030637280826
+          },
+          {
+            "entity_id": "entity_1",
+            "distance_m": 1.0877005895759218,
+            "lower_m": 1.0077005895759217,
+            "upper_m": 1.1677005895759218,
+            "robot_distance_m": 4.269981284746674
+          }
+        ],
+        "robot_nearest_entity_id": "entity_0",
+        "robot_nearest_contrast_proven": true
+      },
+      "semantic_audit": {
+        "status": "PASS",
+        "sha256": "4499c5216f875f8d7020f2b8bd82f6fea029f7bf9417df45840b0e5e4ce58dff",
+        "auditor_sha256": "870ec0fe8232ecca0d7b49babe1c9fdcc8aab3c764b7d4d38c3504c49acdc5b6",
+        "checks_passed": 54,
+        "checks_total": 54,
+        "input_files_hash_verified": 8,
+        "input_hash_inventory_sha256": "4920798b0fce9b9b1598db588e637848827c9b967310f836301af77f24cec28b"
+      },
+      "media_qa": {
+        "status": "PASS",
+        "sha256": "4dacf578b09213b9e68a4c5d5e74a4bd5c390eca4f48840730c2281f6e7dcf45",
+        "technical_decode": "PASS",
+        "visual_review": "PASS",
+        "semantic_review": "PASS"
+      },
+      "video": {
+        "original_sha256": "185395c2dac18510c854d289957b7cd9a6acd383d7c0690dc5a013c4cabb048c",
+        "public_sha256": "0a4507ea288569246a5c1dfd16ebe2a8639b31480c19a841fa2f7d10260d24a2",
+        "duration_seconds": 22.933333,
+        "bytes": 750927,
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "feature": "F1",
+      "example_index": 3,
+      "title": "Selecting the trash can closest to a fire extinguisher",
+      "command": "go to the trash can closest to the fire extinguisher",
+      "outcome": "The robot compares two observed trash cans against the fire extinguisher and chooses the closer one (1.23 m versus 3.27 m, measured from RGB-D support). The other trash can is closer to the robot at acceptance, so robot-nearest selection would be wrong. The selected target reaches VERIFIED with navigation idle.",
+      "video_url": "https://github.com/user-attachments/assets/f1f3ad70-7837-485a-b81d-00c3b1ccb04a",
+      "runtime_source_revision": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+      "arrival": {
+        "task_revision": 0,
+        "entity_id": "entity_2",
+        "occurrence_id": "occurrence_2",
+        "fresh_view": "view_20",
+        "fresh_after_result_sec": 1.074,
+        "xy_residual_m": 0.2118348909347242
+      },
+      "distinction": {
+        "type": "relation_selection",
+        "selected_entity_id": "entity_2",
+        "reference_entity_id": "entity_0",
+        "candidate_measurements": [
+          {
+            "entity_id": "entity_1",
+            "distance_m": 3.267801669192299,
+            "lower_m": 3.187801669192299,
+            "upper_m": 3.347801669192299,
+            "robot_distance_m": 3.557036325089833
+          },
+          {
+            "entity_id": "entity_2",
+            "distance_m": 1.2294205114104606,
+            "lower_m": 1.1494205114104605,
+            "upper_m": 1.3094205114104607,
+            "robot_distance_m": 4.625964544568903
+          }
+        ],
+        "robot_nearest_entity_id": "entity_1",
+        "robot_nearest_contrast_proven": true
+      },
+      "semantic_audit": {
+        "status": "PASS",
+        "sha256": "b8792c0103d00ab52580f90b588c6f461ae5db7c96e864fc08c74ab87b402485",
+        "auditor_sha256": "870ec0fe8232ecca0d7b49babe1c9fdcc8aab3c764b7d4d38c3504c49acdc5b6",
+        "checks_passed": 54,
+        "checks_total": 54,
+        "input_files_hash_verified": 8,
+        "input_hash_inventory_sha256": "dd10607903b47cb4e2a8c33a3a10a7ed271d0bc12c35870714df067e59dd4c99"
+      },
+      "media_qa": {
+        "status": "PASS",
+        "sha256": "ed0ffbae0faec8c98dccb8928a35e3d56520275459fe02cb196f3e72634351f3",
+        "technical_decode": "PASS",
+        "visual_review": "PASS",
+        "semantic_review": "PASS"
+      },
+      "video": {
+        "original_sha256": "26303bd3ba48e878580b3d74f5deca47f10efc27513a87f7feeddca34bcd07a9",
+        "public_sha256": "64bedf992fcadec11645ff8ef0f43ee7a56853d495c52dfcb98a867237808249",
+        "duration_seconds": 28.866667,
+        "bytes": 822144,
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "feature": "F2",
+      "example_index": 2,
+      "title": "Discovering an unseen extinguisher near a storage rack",
+      "command": "go to fire extinguisher near storage rack",
+      "outcome": "A known storage rack guides SEARCH for an extinguisher absent from accepted memory. A fresh observation discovers it during the reference-guided drive; the observation waypoint is cancelled, and the target is selected and reached with VERIFIED and navigation idle.",
+      "video_url": "https://github.com/user-attachments/assets/9ddfb6fb-d3f8-44cf-8e52-f44c1e1b4cba",
+      "runtime_source_revision": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+      "arrival": {
+        "task_revision": 0,
+        "entity_id": "entity_1",
+        "occurrence_id": "occurrence_1",
+        "fresh_view": "view_24",
+        "fresh_after_result_sec": 1.094,
+        "xy_residual_m": 0.21474734850138966
+      },
+      "distinction": {
+        "type": "reference_guided_discovery",
+        "target_absent_from_accepted_object_memory": true,
+        "reference_entity_id": "entity_0",
+        "task_bound_discovery_view": "view_19",
+        "discovery_path": "en_route_catalog",
+        "discovery_after_successful_owned_observation_navigation": false,
+        "search_waypoint_cancelled_after_en_route_discovery": true,
+        "acceptance_memory_proof": "acceptance_callback_copy",
+        "fixture_disclosure": "Target inserted outside the initial camera field of view after reference preparation."
+      },
+      "semantic_audit": {
+        "status": "PASS",
+        "sha256": "3be3c30dc16633ac7ad1cb70a0d0e1aa18e72a4381762637e653610a463bc6c4",
+        "auditor_sha256": "1ac256ee41cb0babd88c2b8bd67ac2f049366e29ba94c14dcfe2075405b2fab4",
+        "checks_passed": 83,
+        "checks_total": 83,
+        "input_files_hash_verified": 14,
+        "input_hash_inventory_sha256": "d42aa53fb5e08917935a231f1db350246a6b08172b9cc7edeefd6cc56f9ffee1"
+      },
+      "media_qa": {
+        "status": "PASS",
+        "sha256": "20b32bd91b06d6eae26f4c63e51aade7351431a4d7511427e67a445e43cbbc90",
+        "technical_decode": "PASS",
+        "visual_review": "PASS",
+        "semantic_review": "PASS"
+      },
+      "video": {
+        "original_sha256": "508e79c09088e2bfe07722b9ebf2f6ce7755e03220584ad1739c52b4db65c88c",
+        "public_sha256": "997589555b9c6a809e4a711171ffbdf67f0bf312e754292f503aa5f199ee676d",
+        "duration_seconds": 33.066667,
+        "bytes": 960362,
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "feature": "F2",
+      "example_index": 3,
+      "title": "Discovering an unseen trash can near a forklift",
+      "command": "go to trash can near forklift",
+      "outcome": "A known forklift guides SEARCH for a trash can absent from accepted memory. A fresh observation discovers it during the reference-guided drive; the observation waypoint is cancelled, and the target is selected and reached with VERIFIED and navigation idle.",
+      "video_url": "https://github.com/user-attachments/assets/4a9c94f6-7aa1-48c5-9f27-dc080090b6e6",
+      "runtime_source_revision": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+      "arrival": {
+        "task_revision": 0,
+        "entity_id": "entity_1",
+        "occurrence_id": "occurrence_1",
+        "fresh_view": "view_19",
+        "fresh_after_result_sec": 1.19,
+        "xy_residual_m": 0.22249094724954435
+      },
+      "distinction": {
+        "type": "reference_guided_discovery",
+        "target_absent_from_accepted_object_memory": true,
+        "reference_entity_id": "entity_0",
+        "task_bound_discovery_view": "view_16",
+        "discovery_path": "en_route_catalog",
+        "discovery_after_successful_owned_observation_navigation": false,
+        "search_waypoint_cancelled_after_en_route_discovery": true,
+        "acceptance_memory_proof": "recorded_preacceptance_memory_with_identical_inventory",
+        "fixture_disclosure": "Target inserted outside the initial camera field of view after reference preparation."
+      },
+      "semantic_audit": {
+        "status": "PASS",
+        "sha256": "070e2a6eb60a04f1b1f95ed8c0e705daca6508795d6edc3ce0290001b35c4496",
+        "auditor_sha256": "1ac256ee41cb0babd88c2b8bd67ac2f049366e29ba94c14dcfe2075405b2fab4",
+        "checks_passed": 85,
+        "checks_total": 85,
+        "input_files_hash_verified": 14,
+        "input_hash_inventory_sha256": "87b1c0cbed9e427639ae6e66643afe3bfcd0fc6f44ab2ae6f18b5f8d982edfe9"
+      },
+      "media_qa": {
+        "status": "PASS",
+        "sha256": "c76468f02267f4cd0ba416ec1db8d2aa4b7f5f833cc972f66ed218a50e4b730e",
+        "technical_decode": "PASS",
+        "visual_review": "PASS",
+        "semantic_review": "PASS"
+      },
+      "video": {
+        "original_sha256": "3a884bc8d88b07691f1d0df4e274a68122edca7767240c077cb15a409f009943",
+        "public_sha256": "cdf5d21b4489f13460f06c9ed703b6b1de02c686d825bdc357d2d148184de635",
+        "duration_seconds": 29.233333,
+        "bytes": 972506,
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "feature": "F3",
+      "example_index": 2,
+      "title": "Recovering the same extinguisher after a 25 cm move",
+      "command": "go to fire extinguisher",
+      "outcome": "After a verified baseline arrival, a guarded 25 cm extinguisher move produces a new supported location episode. The same entity_1 is recovered from occurrence_1 to occurrence_3 through independent appearance views and partial-overlap motion evidence. A fresh arrival reaches VERIFIED with navigation idle.",
+      "video_url": "https://github.com/user-attachments/assets/0806fdd1-ba3f-4d90-89b3-db053776ed78",
+      "runtime_source_revision": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+      "arrival": {
+        "task_revision": 0,
+        "entity_id": "entity_1",
+        "occurrence_id": "occurrence_3",
+        "fresh_view": "view_36",
+        "fresh_after_result_sec": 1.074,
+        "xy_residual_m": 0.24248271567311244
+      },
+      "distinction": {
+        "type": "moved_object_identity",
+        "entity_id": "entity_1",
+        "old_occurrence_id": "occurrence_1",
+        "new_occurrence_id": "occurrence_3",
+        "geometry_reason": "partial_overlap_motion",
+        "appearance_observation_count": 2,
+        "old_observations_unchanged": true,
+        "fixture_disclosure": "Controlled object move after a verified baseline and confirmed navigation idle."
+      },
+      "semantic_audit": {
+        "status": "PASS",
+        "sha256": "3eafd48caae90ad3713c715f358f7d7288acecac9b3d6f56b0a196462b28d8a4",
+        "auditor_sha256": "1ac256ee41cb0babd88c2b8bd67ac2f049366e29ba94c14dcfe2075405b2fab4",
+        "checks_passed": 94,
+        "checks_total": 94,
+        "input_files_hash_verified": 17,
+        "input_hash_inventory_sha256": "2fc584e6612568c46079d423f574d1701e1b44aa54d4b87756055cf843410c70"
+      },
+      "media_qa": {
+        "status": "PASS",
+        "sha256": "9e7189a3cff77d7b1c9790909559a3392c8e7800c1c9950f063c66e3f4b38fb1",
+        "technical_decode": "PASS",
+        "visual_review": "PASS",
+        "semantic_review": "PASS"
+      },
+      "video": {
+        "original_sha256": "0d3281d8482df024b240339fb042683381d6e1fba90f87b757c05d1324c0b3b9",
+        "public_sha256": "a817c9553d24100b1e38d10c5fabe5a086de9d8845c67d0c8e0968885c14fb45",
+        "duration_seconds": 91.5,
+        "bytes": 2777784,
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "feature": "F3",
+      "example_index": 3,
+      "title": "Finding the moved trash can using its past relation to a forklift",
+      "command": "go to trash can that was near forklift",
+      "outcome": "After a guarded 50 cm trash-can move, the historical query recovers the same entity_1 at its new occurrence_2 and reaches VERIFIED with navigation idle. The retained past relation is supported as near the forklift (distance upper bound 1.34 m), while the current relation is contradicted (lower bound 1.58 m exceeds the 1.5 m threshold). The forklift remains fixed.",
+      "video_url": "https://github.com/user-attachments/assets/4858acdd-534e-4e19-8715-5e6ae71ebe83",
+      "runtime_source_revision": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+      "arrival": {
+        "task_revision": 0,
+        "entity_id": "entity_1",
+        "occurrence_id": "occurrence_2",
+        "fresh_view": "view_36",
+        "fresh_after_result_sec": 1.089,
+        "xy_residual_m": 0.2389104225993621
+      },
+      "distinction": {
+        "type": "moved_object_identity",
+        "entity_id": "entity_1",
+        "old_occurrence_id": "occurrence_1",
+        "new_occurrence_id": "occurrence_2",
+        "geometry_reason": "partial_overlap_motion",
+        "appearance_observation_count": 2,
+        "old_observations_unchanged": true,
+        "fixture_disclosure": "Controlled object move after a verified baseline and confirmed navigation idle.",
+        "historical_relation": {
+          "pairs": [
+            {
+              "subject_occurrence": "occurrence_1",
+              "reference_occurrence": "occurrence_0",
+              "upper_m": 1.3402738528614973
+            }
+          ],
+          "current_near_contradicted": true,
+          "current_distance_lower_m": 1.5793516219917492
+        }
+      },
+      "semantic_audit": {
+        "status": "PASS",
+        "sha256": "6caebf794ddb28cd8af2cbf5d7070f0612a1f2248015b9b9219ceeb4b463a51c",
+        "auditor_sha256": "1ac256ee41cb0babd88c2b8bd67ac2f049366e29ba94c14dcfe2075405b2fab4",
+        "checks_passed": 103,
+        "checks_total": 103,
+        "input_files_hash_verified": 19,
+        "input_hash_inventory_sha256": "efefac55ad4ba037f86da15c6ddac0bacd899987d8c03fa773a723ac1c68c96c"
+      },
+      "media_qa": {
+        "status": "PASS",
+        "sha256": "f86e5eeba482e3a0da164c8da19a70126d67f73b9e5e1ea0d198b3e87e99556d",
+        "technical_decode": "PASS",
+        "visual_review": "PASS",
+        "semantic_review": "PASS"
+      },
+      "video": {
+        "original_sha256": "746091ab577eee670a23c46aa58ffe194790933c1cba0abbdfc6ae73ff839c6f",
+        "public_sha256": "828561cf959ea94fbc771b2556f9e42aa43c54a8dbff434e6e20322f17324077",
+        "duration_seconds": 102.466667,
+        "bytes": 3429618,
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "feature": "F4",
+      "example_index": 2,
+      "title": "Clarifying which fire extinguisher to approach",
+      "command": "go to fire extinguisher",
+      "outcome": "The robot asks which of two observed fire extinguishers is intended. A labeled scripted answer selects entity_0 after a four-second wait; the same task continues at revision 1 and reaches VERIFIED with navigation idle.",
+      "video_url": "https://github.com/user-attachments/assets/9b759e8a-b7a7-4f91-8aa9-12a285cb5b42",
+      "runtime_source_revision": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+      "arrival": {
+        "task_revision": 1,
+        "entity_id": "entity_0",
+        "occurrence_id": "occurrence_0",
+        "fresh_view": "view_20",
+        "fresh_after_result_sec": 1.396,
+        "xy_residual_m": 0.22212490368036622
+      },
+      "distinction": {
+        "type": "clarification_continuation",
+        "question_role": "target",
+        "candidate_entity_ids": [
+          "entity_0",
+          "entity_1"
+        ],
+        "answer_entity_id": "entity_0",
+        "answer_is_scripted": true,
+        "answer_wait_seconds": 4.008174448999853,
+        "continued_task_revision": 1
+      },
+      "semantic_audit": {
+        "status": "PASS",
+        "sha256": "3668a736bee70c2c275a67a53de708e70448eb05a331f35eb751fb82e50f5a05",
+        "auditor_sha256": "870ec0fe8232ecca0d7b49babe1c9fdcc8aab3c764b7d4d38c3504c49acdc5b6",
+        "checks_passed": 53,
+        "checks_total": 53,
+        "input_files_hash_verified": 8,
+        "input_hash_inventory_sha256": "06ea508f83a80a6b0d74f6b558cafc08c7b8a23f5b2a07a31f506c09c4b5ce9b"
+      },
+      "media_qa": {
+        "status": "PASS",
+        "sha256": "5a4e2b34673f944173ecab6fff5e1fd80d4333971e6cbdbcc8790bb83504bf7a",
+        "technical_decode": "PASS",
+        "visual_review": "PASS",
+        "semantic_review": "PASS"
+      },
+      "video": {
+        "original_sha256": "3d49daf495840c44d4660c46cde2d5292b067810666f55119b5ee4f8c27d4696",
+        "public_sha256": "b5d588f60565e3fb27fec48c9de90f305caa372e86a80ef88e5cc871d8338d67",
+        "duration_seconds": 36.6,
+        "bytes": 1111315,
+        "width": 1920,
+        "height": 1080
+      }
+    },
+    {
+      "feature": "F4",
+      "example_index": 3,
+      "title": "Clarifying the reference before comparing two trash cans",
+      "command": "go to the trash can closest to the fire extinguisher",
+      "outcome": "Two observed extinguishers make the reference ambiguous. A labeled scripted answer selects reference entity_0 after a four-second wait. The same task continues at revision 1 and compares both trash-can targets, choosing entity_2 at 1.82 m from that reference over entity_3 at 2.66 m (measured RGB-D support distances). Arrival is VERIFIED with navigation idle.",
+      "video_url": "https://github.com/user-attachments/assets/0bc24366-8afc-4676-ba07-b999cd35bea7",
+      "runtime_source_revision": "c8002e4edd2d6072c26ad618cd8bc0133904b3cf",
+      "arrival": {
+        "task_revision": 1,
+        "entity_id": "entity_2",
+        "occurrence_id": "occurrence_2",
+        "fresh_view": "view_13",
+        "fresh_after_result_sec": 1.0,
+        "xy_residual_m": 0.21844970967675023
+      },
+      "distinction": {
+        "type": "clarification_continuation",
+        "question_role": "reference",
+        "candidate_entity_ids": [
+          "entity_0",
+          "entity_1"
+        ],
+        "answer_entity_id": "entity_0",
+        "answer_is_scripted": true,
+        "answer_wait_seconds": 4.0083641430010175,
+        "continued_task_revision": 1,
+        "post_answer_target_comparison": {
+          "reference_entity_id": "entity_0",
+          "selected_entity_id": "entity_2",
+          "target_count": 2,
+          "candidate_measurements": [
+            {
+              "entity_id": "entity_2",
+              "distance_m": 1.8186985747116529,
+              "lower_m": 1.7386985747116528,
+              "upper_m": 1.898698574711653
+            },
+            {
+              "entity_id": "entity_3",
+              "distance_m": 2.6570206182750935,
+              "lower_m": 2.5770206182750934,
+              "upper_m": 2.7370206182750936
+            }
+          ],
+          "separation_margin_m": 0.15
+        }
+      },
+      "semantic_audit": {
+        "status": "PASS",
+        "sha256": "1384f3ea585947fad19c12ed36d4c554657c8ceb7dde6ffe3fcf2ccc65cd1feb",
+        "auditor_sha256": "1ac256ee41cb0babd88c2b8bd67ac2f049366e29ba94c14dcfe2075405b2fab4",
+        "checks_passed": 62,
+        "checks_total": 62,
+        "input_files_hash_verified": 8,
+        "input_hash_inventory_sha256": "6e6586dde2225cc947a1d72784452eda58af348efe716973231bb999e09dac3e"
+      },
+      "media_qa": {
+        "status": "PASS",
+        "sha256": "050da12a1cb5600fc7314b60089564fad707550d5cef54f5b5747a3360bb3631",
+        "technical_decode": "PASS",
+        "visual_review": "PASS",
+        "semantic_review": "PASS"
+      },
+      "video": {
+        "original_sha256": "d28bce548e78030d52eb6ddd8777a4804072fa970f7c67a7a31f72dee9177dba",
+        "public_sha256": "75f13ea25082c42658b4ad70a7e15a6af2443f84fb67b72ed7d414f87554b037",
+        "duration_seconds": 27.666667,
+        "bytes": 893595,
+        "width": 1920,
+        "height": 1080
+      }
+    }
+  ]
+}
